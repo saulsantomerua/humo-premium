@@ -453,7 +453,7 @@ function buildSpineAndGeometry(traits) {
   const comX = leveledCom.x + offsetX;
   const comY = leveledCom.y + offsetY;
 
-  // Punto exacto de emisión de humo: centro superior de la cabeza porosa
+  // Centro de la cabeza porosa y frente exacto donde se apagó la llama (unión madera-carbón)
   let headMinY = Infinity;
   let headSumX = 0;
   let headSumY = 0;
@@ -464,8 +464,17 @@ function buildSpineAndGeometry(traits) {
   }
   const headCenterX = headSumX / headPoly.length;
   const headCenterY = headSumY / headPoly.length;
-  const tipX = headCenterX;
-  const tipY = lerp(headMinY, headCenterY, 0.34);
+
+  const burnFrontS = clamp(woodEnd + 0.035, 0.08, 0.98);
+  const burnFrontNode = spine[clamp(Math.round(burnFrontS * N), 0, N)];
+  const burnFrontX = burnFrontNode.x + Math.sin(burnFrontNode.ang) * burnFrontNode.halfH * 0.45;
+  const burnFrontY = burnFrontNode.y - Math.cos(burnFrontNode.ang) * burnFrontNode.halfH * 0.45;
+
+  // El humo sale exactamente desde donde se extinguió la cerilla (frente de combustión),
+  // y solo desde la cabeza si únicamente llegó a prenderse la punta
+  const onlyHeadBurned = traits.burnRatio <= 0.14;
+  const tipX = onlyHeadBurned ? headCenterX : burnFrontX;
+  const tipY = onlyHeadBurned ? lerp(headMinY, headCenterY, 0.34) : burnFrontY;
 
   // Construir casco de colisión compacto (contorno superior e inferior real de esta cerilla)
   // relativo al CoM para colisiones precisas a cualquier ángulo (incluyendo volteada)
@@ -497,6 +506,9 @@ function buildSpineAndGeometry(traits) {
   return {
     spine,
     woodEnd,
+    burnFrontNode,
+    burnFrontX,
+    burnFrontY,
     headPoly,
     headCenterX,
     headCenterY,
@@ -512,6 +524,10 @@ function buildSpineAndGeometry(traits) {
       floorY: GEN_FLOOR_Y,
       tipX,
       tipY,
+      headX: headCenterX,
+      headY: headCenterY,
+      burnFrontX,
+      burnFrontY,
       stickLeftX: minX + offsetX,
       stickRightX: maxX + offsetX,
       stickTopY: minY + offsetY,
@@ -641,7 +657,17 @@ function paintColdMatch(ctx, coldImg, traits, built) {
 }
 
 function paintLitMatch(litCtx, coldCanvas, traits, built) {
-  const { spine, headCenterX, headCenterY, headAngle, headSX, headSY, flipSignY } = built;
+  const {
+    spine,
+    woodEnd,
+    burnFrontNode,
+    headCenterX,
+    headCenterY,
+    headAngle,
+    headSX,
+    headSY,
+    flipSignY,
+  } = built;
   const N = spine.length - 1;
   const tipNode = spine[N];
 
@@ -649,7 +675,6 @@ function paintLitMatch(litCtx, coldCanvas, traits, built) {
   litCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
   litCtx.drawImage(coldCanvas, 0, 0);
 
-  // 1. Poros incandescentes reales extraídos de matchstick-lit.jpg
   litCtx.save();
   litCtx.globalCompositeOperation = 'source-atop';
 
@@ -658,42 +683,92 @@ function paintLitMatch(litCtx, coldCanvas, traits, built) {
   glowLayer.height = GEN_CANVAS_H;
   const gCtx = glowLayer.getContext('2d');
 
-  // Estampar poros reales de la foto (con leve giro/escala aleatoria para variar el patrón)
-  gCtx.save();
-  gCtx.translate(tipNode.x, tipNode.y);
-  gCtx.rotate(headAngle + randRange(-0.12, 0.12));
-  gCtx.scale(headSX * randRange(0.92, 1.06), headSY * flipSignY * randRange(0.92, 1.06));
-  gCtx.globalAlpha = clamp(0.75 * traits.emberIntensity, 0.55, 1.0);
-  gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
-  gCtx.restore();
+  // 1. La cabeza porosa solo conserva brasa viva si el fuego se apagó muy cerca de ella;
+  //    si la cerilla ardió a lo largo de la madera, la cabeza ya se enfrió a carbón negro.
+  const headHeat = clamp(1 - (traits.burnRatio - 0.12) / 0.28, 0, 1);
+  if (headHeat > 0.03) {
+    gCtx.save();
+    gCtx.translate(tipNode.x, tipNode.y);
+    gCtx.rotate(headAngle + randRange(-0.12, 0.12));
+    gCtx.scale(headSX * randRange(0.92, 1.06), headSY * flipSignY * randRange(0.92, 1.06));
+    gCtx.globalAlpha = clamp(0.78 * traits.emberIntensity * headHeat, 0, 1);
+    gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+    gCtx.restore();
 
-  // 2. Constelación única de micro-poros incandescentes sobre la cabeza
-  const headRadius = 22 * traits.thicknessScale * ((traits.headScaleX + traits.headScaleY) * 0.5);
-  for (let i = 0; i < traits.emberCount; i++) {
-    const a = randRange(0, Math.PI * 2);
-    const dist = Math.sqrt(Math.random()) * headRadius * 0.72;
-    const px = headCenterX + Math.cos(a) * dist * 1.12;
-    const py = headCenterY + Math.sin(a) * dist * 0.85;
-    const rad = randRange(2.4, 7.2) * traits.thicknessScale;
-    const strength = randRange(0.35, 0.85) * traits.emberIntensity;
+    const headRadius = 22 * traits.thicknessScale * ((traits.headScaleX + traits.headScaleY) * 0.5);
+    for (let i = 0; i < traits.emberCount; i++) {
+      const a = randRange(0, Math.PI * 2);
+      const dist = Math.sqrt(Math.random()) * headRadius * 0.72;
+      const px = headCenterX + Math.cos(a) * dist * 1.12;
+      const py = headCenterY + Math.sin(a) * dist * 0.85;
+      const rad = randRange(2.4, 7.2) * traits.thicknessScale;
+      const strength = randRange(0.35, 0.85) * traits.emberIntensity * headHeat;
 
-    const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
-    grad.addColorStop(0, `rgba(255, 178, 92, ${(strength * 0.72).toFixed(3)})`);
-    grad.addColorStop(0.35, `rgba(242, 86, 26, ${(strength * 0.78).toFixed(3)})`);
-    grad.addColorStop(0.75, `rgba(176, 36, 8, ${(strength * 0.35).toFixed(3)})`);
-    grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
-    gCtx.fillStyle = grad;
-    gCtx.beginPath();
-    gCtx.arc(px, py, rad, 0, Math.PI * 2);
-    gCtx.fill();
+      const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
+      grad.addColorStop(0, `rgba(255, 178, 92, ${(strength * 0.72).toFixed(3)})`);
+      grad.addColorStop(0.35, `rgba(242, 86, 26, ${(strength * 0.78).toFixed(3)})`);
+      grad.addColorStop(0.75, `rgba(176, 36, 8, ${(strength * 0.35).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
+      gCtx.fillStyle = grad;
+      gCtx.beginPath();
+      gCtx.arc(px, py, rad, 0, Math.PI * 2);
+      gCtx.fill();
+    }
   }
 
-  // 3. Ocasionalmente, una pequeña veta roja viva justo en el cuello carbonizado tras la cabeza
+  // 2. Anillo de brasa viva justo en el frente donde se apagó la llama (unión madera-carbón)
+  if (traits.burnRatio > 0.1 && burnFrontNode) {
+    const frontStrength = clamp(0.92 * traits.emberIntensity, 0.72, 1.0);
+    const frontRadius = 20 * traits.thicknessScale;
+    const fg = gCtx.createRadialGradient(
+      burnFrontNode.x,
+      burnFrontNode.y,
+      0,
+      burnFrontNode.x,
+      burnFrontNode.y,
+      frontRadius
+    );
+    fg.addColorStop(0, `rgba(255, 198, 108, ${(frontStrength * 0.86).toFixed(3)})`);
+    fg.addColorStop(0.36, `rgba(244, 92, 24, ${(frontStrength * 0.82).toFixed(3)})`);
+    fg.addColorStop(0.72, `rgba(174, 34, 8, ${(frontStrength * 0.42).toFixed(3)})`);
+    fg.addColorStop(1, 'rgba(110, 16, 0, 0)');
+    gCtx.fillStyle = fg;
+    gCtx.beginPath();
+    gCtx.arc(burnFrontNode.x, burnFrontNode.y, frontRadius, 0, Math.PI * 2);
+    gCtx.fill();
+
+    // Micro-poros incandescentes en el borde recién carbonizado justo detrás del frente
+    const crackCount = 4 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < crackCount; i++) {
+      const s = clamp(woodEnd + randRange(0.015, 0.09), 0.05, 0.98);
+      const node = spine[clamp(Math.round(s * N), 0, N)];
+      const nx = Math.sin(node.ang);
+      const ny = -Math.cos(node.ang);
+      const off = randRange(-0.75, 0.75) * node.halfH;
+      const px = node.x + nx * off + randRange(-2.5, 2.5);
+      const py = node.y + ny * off + randRange(-2, 2);
+      const rad = randRange(2.8, 6.8) * traits.thicknessScale;
+      const str = randRange(0.45, 0.88) * traits.emberIntensity;
+
+      const cg = gCtx.createRadialGradient(px, py, 0, px, py, rad);
+      cg.addColorStop(0, `rgba(255, 184, 96, ${(str * 0.76).toFixed(3)})`);
+      cg.addColorStop(0.42, `rgba(240, 84, 22, ${(str * 0.75).toFixed(3)})`);
+      cg.addColorStop(0.78, `rgba(168, 32, 8, ${(str * 0.34).toFixed(3)})`);
+      cg.addColorStop(1, 'rgba(110, 14, 0, 0)');
+      gCtx.fillStyle = cg;
+      gCtx.beginPath();
+      gCtx.arc(px, py, rad, 0, Math.PI * 2);
+      gCtx.fill();
+    }
+  }
+
+  // 3. Ocasionalmente, una pequeña veta roja viva en el tramo carbonizado cercano al frente
   if (traits.neckEmberCrack) {
-    const neckNode = spine[clamp(Math.round(N * randRange(0.84, 0.94)), 0, N)];
-    const r = randRange(5, 11);
+    const crackS = clamp(woodEnd + randRange(0.08, 0.16), 0.1, 0.96);
+    const neckNode = spine[clamp(Math.round(crackS * N), 0, N)];
+    const r = randRange(5, 10);
     const grad = gCtx.createRadialGradient(neckNode.x, neckNode.y, 0, neckNode.x, neckNode.y, r);
-    grad.addColorStop(0, 'rgba(235, 84, 24, 0.58)');
+    grad.addColorStop(0, 'rgba(235, 84, 24, 0.56)');
     grad.addColorStop(0.55, 'rgba(165, 38, 10, 0.24)');
     grad.addColorStop(1, 'rgba(120, 16, 0, 0)');
     gCtx.fillStyle = grad;
@@ -1088,10 +1163,16 @@ export function createFreshMatchSession({ coldImg, litImg, coldCanvas, litCanvas
     // Calcular centro de la cabeza y frente de combustión
     const headCenterX = tipNode.x + Math.cos(tipNode.ang) * 18 * traits.thicknessScale;
     const headCenterY = tipNode.y + Math.sin(tipNode.ang) * 18 * traits.thicknessScale;
-    const burnFrontS = bp < 0.06 ? 1.0 : clamp(woodEnd + 0.035, 0.08, 1.0);
+    const burnFrontS = bp < 0.06 ? 1.0 : clamp(woodEnd + 0.035, 0.08, 0.98);
     const burnFrontNode = spine[clamp(Math.round(burnFrontS * N), 0, N)];
-    const burnFrontX = bp < 0.06 ? headCenterX : burnFrontNode.x;
-    const burnFrontY = bp < 0.06 ? headCenterY - 4 : burnFrontNode.y - burnFrontNode.halfH * 0.45;
+    const burnFrontX =
+      bp < 0.06
+        ? headCenterX
+        : burnFrontNode.x + Math.sin(burnFrontNode.ang) * burnFrontNode.halfH * 0.45;
+    const burnFrontY =
+      bp < 0.06
+        ? headCenterY - 4
+        : burnFrontNode.y - Math.cos(burnFrontNode.ang) * burnFrontNode.halfH * 0.45;
 
     // 4. Pintar capa litCanvas (incandescencia real en la cabeza y frente de combustión)
     litCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
@@ -1100,35 +1181,38 @@ export function createFreshMatchSession({ coldImg, litImg, coldCanvas, litCanvas
     if (bp > 0.002 || isBurning) {
       gCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
 
-      // Resplandor real de los poros de la cabeza (más vivo cuando la cabeza aún está caliente)
-      const headHeat = clamp(1.15 - shaftBurn * 0.85, 0.28, 1.0) * clamp(headChar * 1.4, 0.25, 1.0);
-      gCtx.save();
-      gCtx.translate(tipNode.x, tipNode.y);
-      gCtx.rotate(headAngle);
-      gCtx.scale(headSX, headSY * flipSignY);
-      gCtx.globalAlpha = clamp(0.85 * traits.emberIntensity * headHeat, 0, 1);
-      gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
-      gCtx.restore();
+      // La cabeza conserva brasa solo mientras el frente sigue cerca; al avanzar por la madera, se enfría a carbón negro
+      const headHeat =
+        clamp(1 - (shaftBurn - 0.08) / 0.26, 0, 1) * clamp(headChar * 1.4, 0.25, 1.0);
+      if (headHeat > 0.03) {
+        gCtx.save();
+        gCtx.translate(tipNode.x, tipNode.y);
+        gCtx.rotate(headAngle);
+        gCtx.scale(headSX, headSY * flipSignY);
+        gCtx.globalAlpha = clamp(0.85 * traits.emberIntensity * headHeat, 0, 1);
+        gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+        gCtx.restore();
 
-      // Micro-poros incandescentes sobre la cabeza
-      const headRadius = 21 * traits.thicknessScale;
-      for (let i = 0; i < traits.embers.length; i++) {
-        const e = traits.embers[i];
-        const dist = e.distFrac * headRadius;
-        const px = headCenterX + Math.cos(e.a) * dist * 1.08;
-        const py = headCenterY + Math.sin(e.a) * dist * 0.82;
-        const rad = e.rad * traits.thicknessScale;
-        const str = e.strength * traits.emberIntensity * headHeat;
+        // Micro-poros incandescentes sobre la cabeza
+        const headRadius = 21 * traits.thicknessScale;
+        for (let i = 0; i < traits.embers.length; i++) {
+          const e = traits.embers[i];
+          const dist = e.distFrac * headRadius;
+          const px = headCenterX + Math.cos(e.a) * dist * 1.08;
+          const py = headCenterY + Math.sin(e.a) * dist * 0.82;
+          const rad = e.rad * traits.thicknessScale;
+          const str = e.strength * traits.emberIntensity * headHeat;
 
-        const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
-        grad.addColorStop(0, `rgba(255, 182, 96, ${(str * 0.72).toFixed(3)})`);
-        grad.addColorStop(0.38, `rgba(242, 86, 26, ${(str * 0.78).toFixed(3)})`);
-        grad.addColorStop(0.75, `rgba(176, 36, 8, ${(str * 0.34).toFixed(3)})`);
-        grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
-        gCtx.fillStyle = grad;
-        gCtx.beginPath();
-        gCtx.arc(px, py, rad, 0, Math.PI * 2);
-        gCtx.fill();
+          const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
+          grad.addColorStop(0, `rgba(255, 182, 96, ${(str * 0.72).toFixed(3)})`);
+          grad.addColorStop(0.38, `rgba(242, 86, 26, ${(str * 0.78).toFixed(3)})`);
+          grad.addColorStop(0.75, `rgba(176, 36, 8, ${(str * 0.34).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
+          gCtx.fillStyle = grad;
+          gCtx.beginPath();
+          gCtx.arc(px, py, rad, 0, Math.PI * 2);
+          gCtx.fill();
+        }
       }
 
       // Anillo de brasa viva justo en el frente de combustión (donde se une madera y carbón)
