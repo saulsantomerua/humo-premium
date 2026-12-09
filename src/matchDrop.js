@@ -1,5 +1,6 @@
 // ============================================================================
 // Humo Premium® — Simulación física 2D de cuerpo rígido para la caída de la cerilla
+// - Punto de aterrizaje aleatorio en el suelo (posición X, profundidad, escala y orientación)
 // - Trayectorias aleatorias (caída cenital, diagonales y lanzamientos laterales)
 // - Colisión multipunto contra el suelo con impulsos lineales, torque y fricción
 // - Pre-simulación determinista (< 2 ms) con invariancia horizontal para garantizar
@@ -17,6 +18,9 @@ export const MATCH_IMG = {
   // Posición exacta de la cabeza incandescente (emisor de humo)
   TIP_X: 683.4,
   TIP_Y: 530.7,
+  // Extremos horizontales del cuerpo real de la cerilla en la imagen
+  STICK_LEFT_X: 110,
+  STICK_RIGHT_X: 720,
 };
 
 export const MATCH_COM_U = MATCH_IMG.COM_X / MATCH_IMG.WIDTH;
@@ -54,6 +58,72 @@ function wrapAngle(a) {
   let r = (a + Math.PI) % TWO_PI;
   if (r < 0) r += TWO_PI;
   return r - Math.PI;
+}
+
+export function getMatchMetrics(flipped) {
+  const comU = flipped ? 1 - MATCH_COM_U : MATCH_COM_U;
+  const tipU = flipped
+    ? 1 - MATCH_IMG.TIP_X / MATCH_IMG.WIDTH
+    : MATCH_IMG.TIP_X / MATCH_IMG.WIDTH;
+  const stickLeftU = flipped
+    ? 1 - MATCH_IMG.STICK_RIGHT_X / MATCH_IMG.WIDTH
+    : MATCH_IMG.STICK_LEFT_X / MATCH_IMG.WIDTH;
+  const stickRightU = flipped
+    ? 1 - MATCH_IMG.STICK_LEFT_X / MATCH_IMG.WIDTH
+    : MATCH_IMG.STICK_RIGHT_X / MATCH_IMG.WIDTH;
+
+  return { comU, tipU, stickLeftU, stickRightU };
+}
+
+/**
+ * Elige un lugar y postura de aterrizaje aleatorios en el suelo:
+ * - Posición horizontal repartida libremente por la pantalla (manteniendo márgenes para el humo)
+ * - Profundidad variable sobre el plano del suelo (con escala sutil de perspectiva)
+ * - Orientación aleatoria izquierda / derecha (cabeza incandescente a un lado u otro)
+ * - Ligera inclinación orgánica en reposo (±3°)
+ */
+export function pickRandomLanding({ vw, vh }) {
+  const flipped = Math.random() < 0.5;
+  const depth = Math.random(); // 0 = primer plano cercano, 1 = algo más atrás en el suelo
+  const depthScale = 1.06 - depth * 0.22; // 0.84 .. 1.06
+
+  const baseWidth = vw <= 640 ? vw * 0.50 : Math.min(175, vw * 0.46);
+  const boxWidth = baseWidth * depthScale;
+
+  const { tipU, stickLeftU, stickRightU } = getMatchMetrics(flipped);
+
+  // Límites seguros para que ni la cerilla ni el hilo de humo queden pegados al borde
+  const edgePad = Math.max(20, vw * 0.05);
+  const smokeMinX = vw * (vw <= 640 ? 0.18 : 0.14);
+  const smokeMaxX = vw * (vw <= 640 ? 0.82 : 0.86);
+
+  // centerX es el `left` CSS de .match-scene (que lleva translateX(-50%))
+  // Por tanto boxLeft = centerX - 0.5 * boxWidth
+  const minCenterByStick = edgePad + (0.5 - stickLeftU) * boxWidth;
+  const maxCenterByStick = vw - edgePad + (0.5 - stickRightU) * boxWidth;
+  const minCenterBySmoke = smokeMinX + (0.5 - tipU) * boxWidth;
+  const maxCenterBySmoke = smokeMaxX + (0.5 - tipU) * boxWidth;
+
+  const minCenter = Math.max(minCenterByStick, minCenterBySmoke);
+  const maxCenter = Math.min(maxCenterByStick, maxCenterBySmoke);
+
+  const centerX =
+    minCenter < maxCenter
+      ? randRange(minCenter, maxCenter)
+      : (minCenter + maxCenter) * 0.5;
+
+  const minBottom = 10;
+  const maxBottom = Math.min(115, vh * 0.135);
+  const bottomPx = minBottom + depth * (maxBottom - minBottom);
+
+  return {
+    flipped,
+    depth,
+    depthScale,
+    leftFrac: centerX / vw,
+    bottomFrac: bottomPx / vh,
+    restAngle: randRange(-0.052, 0.052),
+  };
 }
 
 function pickArchetype() {
@@ -99,15 +169,18 @@ function simulateCandidate({
   restComY,
   floorY,
   pxScale,
+  flipped,
+  restAngle,
   archetype,
   forcedParams = null,
 }) {
+  const signX = flipped ? -1 : 1;
   const hull = HULL_IMG_POINTS.map((p) => ({
-    x: p.x * pxScale,
+    x: p.x * signX * pxScale,
     y: p.y * pxScale,
   }));
   const tipRel = {
-    x: TIP_REL_IMG.x * pxScale,
+    x: TIP_REL_IMG.x * signX * pxScale,
     y: TIP_REL_IMG.y * pxScale,
   };
 
@@ -142,27 +215,27 @@ function simulateCandidate({
       omega0 = (Math.random() < 0.5 ? -1 : 1) * randRange(1.8, 6.2);
     } else if (archetype === 'top-left') {
       y0 = -stickLength * randRange(0.6, 1.1);
-      vx0 = randRange(0.24, 0.56) * horizUnit;
+      vx0 = randRange(0.24, 0.58) * horizUnit;
       vy0 = randRange(40, 240);
       angle0 = randRange(-Math.PI, Math.PI);
       omega0 = randRange(2.2, 7.6) * (Math.random() < 0.78 ? 1 : -1);
     } else if (archetype === 'top-right') {
       y0 = -stickLength * randRange(0.6, 1.1);
-      vx0 = -randRange(0.24, 0.56) * horizUnit;
+      vx0 = -randRange(0.24, 0.58) * horizUnit;
       vy0 = randRange(40, 240);
       angle0 = randRange(-Math.PI, Math.PI);
       omega0 = -randRange(2.2, 7.6) * (Math.random() < 0.78 ? 1 : -1);
     } else if (archetype === 'side-left') {
       // Lanzamiento lateral desde la izquierda con arco natural
-      y0 = vh * randRange(0.16, 0.46);
-      vx0 = randRange(0.46, 0.84) * horizUnit;
+      y0 = vh * randRange(0.14, 0.48);
+      vx0 = randRange(0.44, 0.88) * horizUnit;
       vy0 = randRange(-260, 120);
       angle0 = randRange(-Math.PI, Math.PI);
       omega0 = randRange(3.2, 8.8) * (Math.random() < 0.8 ? 1 : -1);
     } else {
       // Lanzamiento lateral desde la derecha
-      y0 = vh * randRange(0.16, 0.46);
-      vx0 = -randRange(0.46, 0.84) * horizUnit;
+      y0 = vh * randRange(0.14, 0.48);
+      vx0 = -randRange(0.44, 0.88) * horizUnit;
       vy0 = randRange(-260, 120);
       angle0 = randRange(-Math.PI, Math.PI);
       omega0 = -randRange(3.2, 8.8) * (Math.random() < 0.8 ? 1 : -1);
@@ -311,7 +384,7 @@ function simulateCandidate({
 
   // Invariancia horizontal exacta: desplazamos toda la trayectoria para aterrizar en restComX
   const shiftX = restComX - finalFrame.x;
-  const targetAngle = finalFrame.theta - wrappedFinal;
+  const targetAngle = finalFrame.theta - wrappedFinal + restAngle;
 
   let frames = rawFrames.map((f) => ({
     t: f.t,
@@ -340,9 +413,8 @@ function simulateCandidate({
     const prepend = [];
     let guard = 0;
 
-    while (guard < 260) {
+    while (guard < 320) {
       guard += 1;
-      // Integración inversa exacta de caída libre
       bx -= bvx * SIM_DT;
       by -= bvy * SIM_DT;
       btheta -= bomega * SIM_DT;
@@ -420,7 +492,7 @@ function simulateCandidate({
     }
   }
 
-  // Remate ultrasuave de 90 ms para asentar la micro-vibración final al ángulo 0 exacto
+  // Remate ultrasuave de 90 ms para asentar la micro-vibración final al ángulo de reposo
   const last = frames[frames.length - 1];
   const settleDuration = 0.09;
   const settleSteps = Math.round(settleDuration / SIM_DT);
@@ -436,7 +508,7 @@ function simulateCandidate({
   }
 
   const duration = frames[frames.length - 1].t;
-  if (!forcedParams && (duration < 0.95 || duration > 2.35)) {
+  if (!forcedParams && (duration < 0.95 || duration > 2.55)) {
     return null;
   }
 
@@ -450,22 +522,26 @@ function simulateCandidate({
     restComX,
     restComY,
     floorY,
+    targetAngle,
   };
 }
 
 export class MatchDropSimulation {
-  constructor({ vw, vh, restRect }) {
+  constructor({ vw, vh, restRect, flipped = false, restAngle = 0 }) {
     this.vw = vw;
     this.vh = vh;
     this.restRect = restRect;
+    this.flipped = flipped;
+    this.restAngle = restAngle;
 
+    const { comU } = getMatchMetrics(flipped);
     const pxScale = restRect.width / MATCH_IMG.WIDTH;
-    const restComX = restRect.left + restRect.width * MATCH_COM_U;
+    const restComX = restRect.left + restRect.width * comU;
     const restComY = restRect.top + restRect.height * MATCH_COM_V;
     const floorY = restRect.top + restRect.height * MATCH_FLOOR_V;
 
     let result = null;
-    for (let attempt = 0; attempt < 48; attempt++) {
+    for (let attempt = 0; attempt < 56; attempt++) {
       const archetype = pickArchetype();
       result = simulateCandidate({
         vw,
@@ -474,6 +550,8 @@ export class MatchDropSimulation {
         restComY,
         floorY,
         pxScale,
+        flipped,
+        restAngle,
         archetype,
       });
       if (result) break;
@@ -481,7 +559,7 @@ export class MatchDropSimulation {
 
     // Respaldo garantizado si ningún intento aleatorio cumplió los criterios
     if (!result) {
-      const side = Math.random() < 0.5 ? 1 : -1;
+      const side = restComX > vw * 0.5 ? 1 : -1;
       result = simulateCandidate({
         vw,
         vh,
@@ -489,10 +567,12 @@ export class MatchDropSimulation {
         restComY,
         floorY,
         pxScale,
+        flipped,
+        restAngle,
         archetype: side > 0 ? 'top-left' : 'top-right',
         forcedParams: {
           y0: -90,
-          vx0: side * clamp(vw * 0.28, 120, 320),
+          vx0: side * clamp(vw * 0.24, 110, 280),
           vy0: 140,
           angle0: side * 0.55,
           omega0: side * 3.2,
@@ -522,7 +602,6 @@ export class MatchDropSimulation {
     const t = clamp(elapsed, 0, duration);
     const settled = elapsed >= duration;
 
-    // Búsqueda directa por paso uniforme SIM_DT + interpolación lineal
     const fIdx = clamp(t / SIM_DT, 0, frames.length - 1);
     const i0 = Math.floor(fIdx);
     const i1 = Math.min(frames.length - 1, i0 + 1);
@@ -534,20 +613,17 @@ export class MatchDropSimulation {
     const y = a.y + (b.y - a.y) * frac;
     const angle = a.theta + (b.theta - a.theta) * frac;
 
-    // Altura del punto más bajo de la cerilla respecto al suelo
     const bounds = computeBounds(x, y, angle, hull);
     const height = Math.max(0, floorY - bounds.maxY);
     const spanWidth = Math.max(16, bounds.maxX - bounds.minX);
     const midX = (bounds.minX + bounds.maxX) * 0.5;
 
-    // Posición mundial de la punta incandescente para reflejo cálido en el suelo
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     const tipX = x + tipRel.x * c - tipRel.y * s;
     const tipY = y + tipRel.x * s + tipRel.y * c;
     const tipHeight = Math.max(0, floorY - tipY);
 
-    // Pulso cálido breve de la brasa tras cada impacto contra el suelo
     let impactFlash = 0;
     for (let i = 0; i < impacts.length; i++) {
       const dtImp = elapsed - impacts[i].t;
