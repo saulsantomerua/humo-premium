@@ -520,6 +520,7 @@ export class MatchSmoke {
     };
 
     this.emitterPos = { x: 0.5, y: 0.1 };
+    this.prevEmitterPos = null;
     this.isLit = Boolean(startLit);
     this.emissionLevel = 0.0;
     this.emberGlow = this.isLit ? 1.0 : 0.0;
@@ -884,9 +885,12 @@ export class MatchSmoke {
     return false;
   }
 
-  setEmitterPosition(nx, ny) {
+  setEmitterPosition(nx, ny, { snap = false } = {}) {
     this.emitterPos.x = nx;
     this.emitterPos.y = ny;
+    if (snap || !this.prevEmitterPos) {
+      this.prevEmitterPos = { x: nx, y: ny };
+    }
   }
 
   initAmbientAir() {
@@ -1020,6 +1024,7 @@ export class MatchSmoke {
     this.isLit = true;
     this.emissionLevel = 0.0;
     this.extinguishElapsed = 0;
+    this.prevEmitterPos = { x: this.emitterPos.x, y: this.emitterPos.y };
 
     // Suave asimetría ambiental justo antes del primer hilo visible
     const dir = this.air.startupSkew >= 0 ? 1 : -1;
@@ -1039,6 +1044,7 @@ export class MatchSmoke {
     this.emissionLevel = 0.0;
     this.emberGlow = 0.0;
     this.extinguishElapsed = 0;
+    this.prevEmitterPos = { x: this.emitterPos.x, y: this.emitterPos.y };
     this.initAmbientAir();
   }
 
@@ -1098,7 +1104,15 @@ export class MatchSmoke {
     const glowRate = this.isLit ? 1.8 : 1.2;
     this.emberGlow += (target - this.emberGlow) * Math.min(1, dt * glowRate);
 
-    if (this.emissionLevel < 0.004) return;
+    if (!this.prevEmitterPos) {
+      this.prevEmitterPos = { x: this.emitterPos.x, y: this.emitterPos.y };
+    }
+
+    if (this.emissionLevel < 0.004) {
+      this.prevEmitterPos.x = this.emitterPos.x;
+      this.prevEmitterPos.y = this.emitterPos.y;
+      return;
+    }
 
     const t = this.time;
     const ph = this.phases;
@@ -1132,15 +1146,41 @@ export class MatchSmoke {
     const dyeAmount = 2.4 * scale;
     const baseRadius = 0.000030 * radiusScale * radiusScale;
 
-    this.splat(
-      this.emitterPos.x + wanderX,
-      this.emitterPos.y + 0.002,
-      gentleSway,
-      vy,
-      dyeAmount,
-      baseRadius,
-      0.82
-    );
+    const moveX = this.emitterPos.x - this.prevEmitterPos.x;
+    const moveY = this.emitterPos.y - this.prevEmitterPos.y;
+    const moveDist = Math.hypot(moveX * aspect, moveY);
+
+    if (moveDist < 0.0004) {
+      this.splat(
+        this.emitterPos.x + wanderX,
+        this.emitterPos.y + 0.002,
+        gentleSway,
+        vy,
+        dyeAmount,
+        baseRadius,
+        0.82
+      );
+    } else {
+      // Sub-pasos interpolados cuando la cerilla se mueve para trazar una estela sedosa continua
+      const steps = Math.max(2, Math.min(22, Math.ceil(moveDist / 0.0032)));
+      const speedBoost = 1.0 + Math.min(2.6, moveDist * 26.0);
+      const stepDye = (dyeAmount * speedBoost) / steps;
+      const wakeX = Math.max(-70, Math.min(70, moveX * this.velocity.width * 3.8));
+      const wakeY = Math.max(-70, Math.min(70, moveY * this.velocity.height * 3.8));
+      const stepVx = (gentleSway + wakeX) / steps;
+      const stepVy = (vy + wakeY) / steps;
+      const trailRadius = baseRadius * 1.08;
+
+      for (let i = 1; i <= steps; i++) {
+        const frac = i / steps;
+        const sx = this.prevEmitterPos.x + moveX * frac + wanderX;
+        const sy = this.prevEmitterPos.y + moveY * frac + 0.002;
+        this.splat(sx, sy, stepVx, stepVy, stepDye, trailRadius, 0.82);
+      }
+    }
+
+    this.prevEmitterPos.x = this.emitterPos.x;
+    this.prevEmitterPos.y = this.emitterPos.y;
   }
 
   step(dt) {

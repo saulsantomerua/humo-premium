@@ -48,12 +48,16 @@ body {
   transition: opacity 2.6s cubic-bezier(0.22, 1, 0.36, 1) 1.7s;
 }
 
-.stage.is-preparing .match-floor {
+.stage.is-preparing .match-floor,
+.stage.is-matchbox-only .match-floor {
   opacity: 0;
   transition: none;
 }
 
-.stage.is-dropping .match-floor {
+.stage.is-dropping .match-floor,
+.stage.is-moving .match-floor,
+.stage.is-burning .match-floor,
+.stage.is-unlit .match-floor {
   opacity: 1;
   transition: none;
 }
@@ -98,10 +102,14 @@ body {
   transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.stage.is-dropping .match-floor__ember {
+.stage.is-dropping .match-floor__ember,
+.stage.is-moving .match-floor__ember,
+.stage.is-burning .match-floor__ember,
+.stage.is-unlit .match-floor__ember {
   transition: none;
 }
 
+.stage.is-unlit .match-floor__ember,
 .stage.is-extinguished .match-floor__ember {
   opacity: 0 !important;
 }
@@ -128,38 +136,42 @@ body {
    ========================================================= */
 .match-scene {
   position: fixed;
-  /* Tamaño mínimo y anecdótico para que domine el vacío negro */
-  left: 55%;
+  /* Posición y tamaño base (ajustados dinámicamente según la cerilla y su punto de caída) */
+  left: 50%;
   bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px));
   transform: translateX(-50%);
-  /* Pivote físico exacto en el centro de masa de la cerilla */
-  transform-origin: 28.795% 75.463%;
-  width: min(175px, 46vw);
-  aspect-ratio: 16 / 9;
+  transform-origin: 50% 80%;
+  width: min(128px, 34vw);
+  aspect-ratio: 560 / 260;
   pointer-events: none;
-  z-index: 2;
-  filter: brightness(0.84) contrast(1.18);
-  /* Máscara exacta de la silueta de la cerilla (sin fondo de pizarra flotante al caer) */
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1344 756'%3E%3Cdefs%3E%3Cfilter id='f'%3E%3CfeGaussianBlur stdDeviation='2'/%3E%3C/filter%3E%3C/defs%3E%3Cpath fill='%23fff' filter='url(%23f)' d='M113 554L240 552L380 553L438 556L490 556L532 558L568 549L608 538L634 525L658 514L680 509L701 510L717 521L723 536L720 552L708 564L691 572L666 574L646 578L628 576L594 587L552 598L500 603L430 604L340 605L220 605L118 604L108 599L107 572Z'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1344 756'%3E%3Cdefs%3E%3Cfilter id='f'%3E%3CfeGaussianBlur stdDeviation='2'/%3E%3C/filter%3E%3C/defs%3E%3Cpath fill='%23fff' filter='url(%23f)' d='M113 554L240 552L380 553L438 556L490 556L532 558L568 549L608 538L634 525L658 514L680 509L701 510L717 521L723 536L720 552L708 564L691 572L666 574L646 578L628 576L594 587L552 598L500 603L430 604L340 605L220 605L118 604L108 599L107 572Z'/%3E%3C/svg%3E");
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
+  z-index: 4;
 }
 
-.stage.is-preparing .match-scene {
+.match-scene__body {
+  position: absolute;
+  inset: 0;
+  filter: brightness(0.86) contrast(1.14);
+}
+
+.match-scene.is-flipped .match-scene__body {
+  transform: scaleX(-1);
+}
+
+.stage.is-preparing .match-scene,
+.stage.is-matchbox-only .match-scene {
   opacity: 0;
 }
 
-.stage.is-dropping .match-scene {
+.stage.is-dropping .match-scene,
+.stage.is-moving .match-scene,
+.stage.is-burning .match-scene,
+.stage.is-unlit .match-scene {
   will-change: transform;
 }
 
 @media (max-width: 640px) {
   .match-scene {
-    width: 50vw;
-    left: 59%;
+    width: 36vw;
   }
 }
 
@@ -168,7 +180,6 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
   display: block;
 }
 
@@ -183,13 +194,23 @@ body {
   transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Durante la caída: la cerilla aparece nítida de inmediato sin fade-in lento */
-.stage.is-dropping .match-scene__cold {
-  opacity: 0.94;
+/* Durante la caída, agarre o combustión activa: la cerilla aparece nítida sin fade lento */
+.stage.is-dropping .match-scene__cold,
+.stage.is-unlit .match-scene__cold,
+.stage.is-burning .match-scene__cold {
+  opacity: 0.96;
   transition: none;
 }
 
-.stage.is-dropping .match-scene__lit {
+.stage.is-dropping .match-scene__lit,
+.stage.is-moving .match-scene__lit,
+.stage.is-burning .match-scene__lit {
+  animation: none;
+  transition: none;
+}
+
+.stage.is-unlit .match-scene__lit {
+  opacity: 0 !important;
   animation: none;
   transition: none;
 }
@@ -204,7 +225,7 @@ body {
   opacity: 0;
 }
 
-.stage:not(.is-extinguished):not(.is-dropping) .match-scene__cold {
+.stage:not(.is-extinguished):not(.is-dropping):not(.is-unlit):not(.is-burning) .match-scene__cold {
   transition-delay: 0s;
   transition-duration: 1.4s;
 }
@@ -222,11 +243,11 @@ body {
   }
 }
 
-/* Ancla exacta sobre los poros incandescentes superiores de la cabeza retorcida */
+/* Ancla exacta sobre los poros incandescentes superiores de la cabeza (posicionada dinámicamente) */
 .match-scene__tip {
   position: absolute;
-  left: 50.85%;
-  top: 70.2%;
+  left: 50%;
+  top: 50%;
   width: 2px;
   height: 2px;
   transform: translate(-50%, -50%);
@@ -247,15 +268,437 @@ body {
   z-index: 5;
 }
 
+#fx-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* =========================================================
+   Caja de cerillas 3D — Humo Premium®
+   ========================================================= */
+.matchbox-stage {
+  --box-w: clamp(174px, 42vw, 222px);
+  --box-h: calc(var(--box-w) * 0.62);
+  --box-d: calc(var(--box-w) * 0.245);
+
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: 1150px;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.matchbox-stage[data-state='hidden'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.matchbox-stage[data-state='striker'],
+.matchbox-stage[data-state='dismissed'] {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.matchbox-shadow {
+  position: absolute;
+  width: calc(var(--box-w) * 1.42);
+  height: calc(var(--box-h) * 0.68);
+  transform: translate3d(0, calc(var(--box-h) * 0.56), 0);
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    rgba(198, 168, 107, 0.065) 0%,
+    rgba(140, 146, 160, 0.025) 44%,
+    transparent 74%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-shadow {
+  opacity: 1;
+}
+
+.matchbox-stage[data-state='open'] .matchbox-shadow {
+  opacity: 0.92;
+  transform: translate3d(0, calc(var(--box-h) * 0.56), 0) scaleX(1.24);
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-shadow {
+  opacity: 0.85;
+  transform: translate3d(0, calc(var(--box-d) * 0.76), 0) scaleY(0.65);
+}
+
+.matchbox-rig {
+  position: relative;
+  transform-style: preserve-3d;
+  opacity: 0;
+  transform: translate3d(0, 26px, 0) scale(0.93);
+  transition:
+    opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-rig {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.matchbox-stage[data-state='open'] .matchbox-rig {
+  opacity: 1;
+  transform: translate3d(calc(var(--box-w) * -0.25), 0, 0) scale(1);
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-rig {
+  opacity: 1;
+  transform: translate3d(var(--scrape-x, 0px), -2vh, 0) rotate(var(--scrape-rot, 0deg)) scale(1.06);
+  transition:
+    opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-rig.is-scraping {
+  transition: transform 0.055s ease-out;
+}
+
+.matchbox-stage[data-state='dismissed'] .matchbox-rig {
+  opacity: 0;
+  transform: translate3d(0, -18px, -30px) scale(0.92);
+  transition:
+    opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.matchbox-box {
+  position: relative;
+  width: var(--box-w);
+  height: var(--box-h);
+  transform-style: preserve-3d;
+  outline: none;
+  transform: rotateX(15deg) rotateY(-9deg) rotateZ(-1.5deg);
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-box {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-box:hover {
+  transform: rotateX(11deg) rotateY(-4deg) rotateZ(-0.5deg) translateY(-4px);
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-box:active {
+  transform: rotateX(13deg) rotateY(-6deg) scale(0.985);
+}
+
+.matchbox-stage[data-state='closed'] .matchbox-box:focus-visible {
+  filter: drop-shadow(0 0 12px rgba(198, 168, 107, 0.42));
+}
+
+.matchbox-stage[data-state='open'] .matchbox-box {
+  pointer-events: none;
+  transform: rotateX(9deg) rotateY(-2deg) rotateZ(0deg);
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-box,
+.matchbox-stage[data-state='dismissed'] .matchbox-box {
+  pointer-events: none;
+  transform: rotateX(83deg) rotateY(0deg) rotateZ(0deg);
+}
+
+/* Caras 3D de la funda exterior */
+.matchbox-face {
+  position: absolute;
+  left: 0;
+  top: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.matchbox-face--front {
+  width: var(--box-w);
+  height: var(--box-h);
+  transform: translateZ(calc(var(--box-d) * 0.5));
+  background:
+    radial-gradient(120% 90% at 24% 16%, rgba(255, 255, 255, 0.045), transparent 58%),
+    linear-gradient(145deg, #17171a 0%, #0d0d10 52%, #09090b 100%);
+  border: 1px solid rgba(198, 168, 107, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.7),
+    0 22px 46px rgba(0, 0, 0, 0.78);
+  padding: 10px;
+  display: flex;
+}
+
+.matchbox-label {
+  flex: 1;
+  display: flex;
+  border: 1px solid rgba(198, 168, 107, 0.22);
+  padding: 4px;
+}
+
+.matchbox-label__frame {
+  flex: 1;
+  border: 1px solid rgba(198, 168, 107, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.matchbox-label__top {
+  font-size: clamp(0.42rem, 1.1vw, 0.5rem);
+  letter-spacing: 0.24em;
+  color: rgba(198, 168, 107, 0.58);
+  text-transform: uppercase;
+}
+
+.matchbox-label__crest {
+  color: rgba(198, 168, 107, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1px 0;
+}
+
+.matchbox-label__title {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: clamp(1.05rem, 2.7vw, 1.38rem);
+  letter-spacing: 0.03em;
+  color: rgba(235, 230, 220, 0.94);
+  line-height: 1;
+}
+
+.matchbox-label__title sup {
+  font-size: 0.52em;
+  font-style: normal;
+  color: rgba(198, 168, 107, 0.76);
+  margin-left: 1px;
+}
+
+.matchbox-label__rule {
+  width: 34%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(198, 168, 107, 0.45), transparent);
+  margin: 2px 0;
+}
+
+.matchbox-label__ref {
+  font-size: clamp(0.4rem, 1vw, 0.47rem);
+  letter-spacing: 0.18em;
+  color: rgba(198, 168, 107, 0.52);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.matchbox-face--back {
+  width: var(--box-w);
+  height: var(--box-h);
+  transform: rotateY(180deg) translateZ(calc(var(--box-d) * 0.5));
+  background: linear-gradient(155deg, #101013 0%, #070709 100%);
+  border: 1px solid rgba(198, 168, 107, 0.14);
+  display: grid;
+  place-items: center;
+}
+
+.matchbox-back__mark {
+  font-size: 0.46rem;
+  letter-spacing: 0.28em;
+  color: rgba(198, 168, 107, 0.26);
+}
+
+/* Lija abrasiva en el canto largo inferior */
+.matchbox-face--striker {
+  width: var(--box-w);
+  height: var(--box-d);
+  top: 50%;
+  margin-top: calc(var(--box-d) * -0.5);
+  transform: rotateX(-90deg) translateZ(calc(var(--box-h) * 0.5));
+  background: #181311;
+  box-shadow:
+    inset 0 0 0 1px rgba(198, 168, 107, 0.18),
+    0 14px 36px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+}
+
+.matchbox-striker__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-face--striker {
+  box-shadow:
+    inset 0 0 0 1px rgba(198, 168, 107, 0.34),
+    0 0 28px rgba(176, 86, 52, 0.16),
+    0 14px 36px rgba(0, 0, 0, 0.78);
+}
+
+.matchbox-face--top-edge {
+  width: var(--box-w);
+  height: var(--box-d);
+  top: 50%;
+  margin-top: calc(var(--box-d) * -0.5);
+  transform: rotateX(90deg) translateZ(calc(var(--box-h) * 0.5));
+  background: linear-gradient(180deg, #1b1a1d 0%, #0d0d0f 100%);
+  border-top: 1px solid rgba(198, 168, 107, 0.16);
+  border-bottom: 1px solid rgba(198, 168, 107, 0.12);
+}
+
+.matchbox-face--left-edge {
+  width: var(--box-d);
+  height: var(--box-h);
+  left: 50%;
+  margin-left: calc(var(--box-d) * -0.5);
+  transform: rotateY(-90deg) translateZ(calc(var(--box-w) * 0.5));
+  background: linear-gradient(90deg, #1b1816 0%, #100e0d 100%);
+  border: 1px solid rgba(198, 168, 107, 0.14);
+}
+
+/* Bandeja interior deslizable */
+.matchbox-tray {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: calc(var(--box-w) - 8px);
+  height: calc(var(--box-h) - 8px);
+  transform-style: preserve-3d;
+  transform: translate3d(0, 0, 0);
+  opacity: 0;
+  transition:
+    transform 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease;
+}
+
+.matchbox-stage[data-state='open'] .matchbox-tray {
+  opacity: 1;
+  transform: translate3d(62%, 0, 0);
+}
+
+.matchbox-stage[data-state='striker'] .matchbox-tray,
+.matchbox-stage[data-state='dismissed'] .matchbox-tray {
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.26s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease 0.16s;
+}
+
+.matchbox-tray__bed {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(var(--box-d) * 0.42));
+  background: #100f11;
+  border: 1px solid rgba(198, 168, 107, 0.22);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+}
+
+.matchbox-tray__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.matchbox-tray__hit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  pointer-events: none;
+  touch-action: none;
+  outline: none;
+}
+
+.matchbox-stage[data-state='open'] .matchbox-tray__hit {
+  pointer-events: auto;
+}
+
+.matchbox-tray__hit:active {
+  cursor: grabbing;
+}
+
+.matchbox-tray__hit:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(198, 168, 107, 0.55);
+}
+
+.matchbox-tray__wall {
+  position: absolute;
+  background: linear-gradient(180deg, #25201d 0%, #14110f 100%);
+  border: 1px solid rgba(198, 168, 107, 0.16);
+}
+
+.matchbox-tray__wall--right {
+  width: calc(var(--box-d) * 0.84);
+  height: 100%;
+  right: calc(var(--box-d) * -0.42);
+  top: 0;
+  transform: rotateY(90deg);
+}
+
+.matchbox-tray__wall--top {
+  width: 100%;
+  height: calc(var(--box-d) * 0.84);
+  left: 0;
+  top: calc(var(--box-d) * -0.42);
+  transform: rotateX(90deg);
+}
+
+.matchbox-tray__wall--bottom {
+  width: 100%;
+  height: calc(var(--box-d) * 0.84);
+  left: 0;
+  bottom: calc(var(--box-d) * -0.42);
+  transform: rotateX(-90deg);
+}
+
+@media (max-width: 640px) {
+  .matchbox-stage {
+    --box-w: clamp(164px, 46vw, 210px);
+  }
+  .matchbox-stage[data-state='open'] .matchbox-rig {
+    transform: translate3d(calc(var(--box-w) * -0.22), 0, 0) scale(0.98);
+  }
+}
+
 /* Botón interactivo posicionado dinámicamente sobre la cerilla */
 .match-hit {
   position: fixed;
+  left: 0;
+  top: 0;
   border: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
   z-index: 10;
   outline: none;
   border-radius: 16px;
+}
+
+.match-hit:active,
+.stage.is-grabbing,
+.stage.is-grabbing #smoke-canvas,
+.stage.is-grabbing .match-hit {
+  cursor: grabbing;
 }
 
 .match-hit:focus-visible {
@@ -284,13 +727,16 @@ body {
   opacity: 0;
   transform: translateY(8px);
   transition:
-    opacity 2.4s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 2.4s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.35s cubic-bezier(0.4, 0, 0.2, 1),
+    transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .remnant.is-visible {
   opacity: 1;
   transform: translateY(0);
+  transition:
+    opacity 2.4s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 2.4s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .remnant__brand {

@@ -32,20 +32,30 @@
         <span class="match-floor__shadow" id="match-shadow"></span>
       </div>
 
-      <!-- Fotografía macro de cerilla gastada y retorcida (recortada a su silueta exacta) -->
+      <!-- Caja de cerillas 3D Humo Premium® (aparece al recargar reserva) -->
+      <div
+        class="matchbox-stage"
+        id="matchbox-stage"
+        data-state="hidden"
+        aria-hidden="true"
+      ></div>
+
+      <!-- Cerilla procedural fotorrealista generada a partir de texturas macro reales -->
       <div class="match-scene" id="match-scene" aria-hidden="true">
-        <img
-          class="match-scene__img match-scene__cold"
-          src="./matchstick-cold.jpg"
-          alt=""
-          draggable="false"
-        />
-        <img
-          class="match-scene__img match-scene__lit"
-          src="./matchstick-lit.jpg"
-          alt=""
-          draggable="false"
-        />
+        <div class="match-scene__body">
+          <canvas
+            id="match-cold-canvas"
+            class="match-scene__img match-scene__cold"
+            width="560"
+            height="260"
+          ></canvas>
+          <canvas
+            id="match-lit-canvas"
+            class="match-scene__img match-scene__lit"
+            width="560"
+            height="260"
+          ></canvas>
+        </div>
         <!-- Punto exacto de emisión de humo sobre la cabeza porosa carbonizada -->
         <span class="match-scene__tip" id="match-tip"></span>
       </div>
@@ -53,12 +63,15 @@
       <!-- Canvas WebGL volumétrico de humo (encima de la cerilla para integrarse de forma natural) -->
       <canvas id="smoke-canvas" aria-hidden="true"></canvas>
 
-      <!-- Zona interactiva sobre la cerilla para apagar la brasa al clicar/tocar -->
+      <!-- Canvas 2D de llama viva, chispas de lija y pulso térmico -->
+      <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+      <!-- Zona interactiva sobre la cerilla: arrastrar para moverla o clicar/tocar para apagar la brasa -->
       <button
         id="ember-source"
         class="match-hit"
         type="button"
-        aria-label="Apagar la brasa de la cerilla"
+        aria-label="Agarrar y mover la cerilla, o pulsar para apagar la brasa"
       ></button>
 
       <!-- Remanente final tras extinguirse el humo -->
