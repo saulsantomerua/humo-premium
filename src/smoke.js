@@ -503,7 +503,7 @@ class Program {
 }
 
 export class MatchSmoke {
-  constructor(canvas) {
+  constructor(canvas, { startLit = true } = {}) {
     this.canvas = canvas;
     this.isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -520,9 +520,9 @@ export class MatchSmoke {
     };
 
     this.emitterPos = { x: 0.5, y: 0.1 };
-    this.isLit = true;
+    this.isLit = Boolean(startLit);
     this.emissionLevel = 0.0;
-    this.emberGlow = 1.0;
+    this.emberGlow = this.isLit ? 1.0 : 0.0;
     this.time = Math.random() * 60.0;
     this.extinguishElapsed = 0;
 
@@ -983,7 +983,9 @@ export class MatchSmoke {
     a.draft += (a.targetDraft - a.draft) * ease;
     a.turb += (a.targetTurb - a.turb) * ease;
     a.buoyancyMod += (a.targetBuoyancyMod - a.buoyancyMod) * ease;
-    a.startupSkew *= Math.exp(-0.55 * dt);
+    if (this.isLit) {
+      a.startupSkew *= Math.exp(-0.55 * dt);
+    }
 
     // Micro-remolino ambiental ocasional en la zona media-alta (corriente invisible)
     a.nextEddyIn -= dt;
@@ -996,6 +998,48 @@ export class MatchSmoke {
       const fy = (Math.random() - 0.35) * 6;
       this.splat(ex, ey, fx, fy, 0, 0.0022, 0.0);
     }
+  }
+
+  injectThermalDraft(dt) {
+    if (!this.velocity) return;
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const radiusScale = Math.min(1.0, Math.pow(aspect, 0.45));
+    const baseRadius = 0.000038 * radiusScale * radiusScale;
+    const ph = this.phases;
+    const sway =
+      (Math.sin(this.time * 0.25 + ph[0]) * 3.5 +
+        Math.cos(this.time * 0.14 + ph[2]) * 2.5 +
+        this.air.draft * 0.8 +
+        this.air.startupSkew) *
+      dt;
+    const vy = 76.0 * this.air.buoyancyMod * dt;
+    this.splat(this.emitterPos.x, this.emitterPos.y + 0.002, sway, vy, 0, baseRadius, 0.0);
+  }
+
+  startSmoking() {
+    this.isLit = true;
+    this.emissionLevel = 0.0;
+    this.extinguishElapsed = 0;
+
+    // Suave asimetría ambiental justo antes del primer hilo visible
+    const dir = this.air.startupSkew >= 0 ? 1 : -1;
+    this.splat(
+      this.emitterPos.x + dir * 0.03,
+      this.emitterPos.y + 0.14,
+      dir * (10 + Math.random() * 12),
+      10 + Math.random() * 8,
+      0,
+      0.018,
+      0.0
+    );
+  }
+
+  resetForDrop() {
+    this.isLit = false;
+    this.emissionLevel = 0.0;
+    this.emberGlow = 0.0;
+    this.extinguishElapsed = 0;
+    this.initAmbientAir();
   }
 
   extinguish() {

@@ -24,8 +24,15 @@
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
-    <main class="stage" id="stage">
-      <!-- Fotografía macro de cerilla gastada y retorcida sobre suelo oscuro -->
+    <main class="stage is-preparing" id="stage">
+      <!-- Plano de suelo sutil: sombra de contacto dinámica y reflejo cálido de la brasa -->
+      <div class="match-floor" id="match-floor" aria-hidden="true">
+        <span class="match-floor__slate" id="match-slate"></span>
+        <span class="match-floor__ember" id="match-ember-reflect"></span>
+        <span class="match-floor__shadow" id="match-shadow"></span>
+      </div>
+
+      <!-- Fotografía macro de cerilla gastada y retorcida (recortada a su silueta exacta) -->
       <div class="match-scene" id="match-scene" aria-hidden="true">
         <img
           class="match-scene__img match-scene__cold"
