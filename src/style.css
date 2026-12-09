@@ -1,0 +1,259 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --bg: #000000;
+  --gold: #c6a86b;
+  --gold-soft: rgba(198, 168, 107, 0.55);
+  --ivory: #ebe6dc;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--ivory);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+.stage {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  background-color: #000000;
+  overflow: hidden;
+}
+
+/* =========================================================
+   Cerilla gastada anecdótica en el borde inferior (predomina el vacío)
+   ========================================================= */
+.match-scene {
+  position: fixed;
+  /* Tamaño mínimo y anecdótico para que domine el vacío negro */
+  left: 55%;
+  bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px));
+  transform: translateX(-50%);
+  width: min(175px, 46vw);
+  aspect-ratio: 16 / 9;
+  pointer-events: none;
+  z-index: 2;
+  /* Ocultamos el foco de pizarra amplio y dejamos solo la cerilla sumergida en oscuridad */
+  filter: brightness(0.78) contrast(1.20);
+  -webkit-mask-image: radial-gradient(
+    ellipse 42% 20% at 33% 73%,
+    #000 44%,
+    rgba(0, 0, 0, 0.45) 72%,
+    transparent 98%
+  );
+  mask-image: radial-gradient(
+    ellipse 42% 20% at 33% 73%,
+    #000 44%,
+    rgba(0, 0, 0, 0.45) 72%,
+    transparent 98%
+  );
+}
+
+@media (max-width: 640px) {
+  .match-scene {
+    width: 50vw;
+    left: 59%;
+  }
+}
+
+.match-scene__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.match-scene__cold {
+  opacity: 0.94;
+  transition: opacity 2.8s cubic-bezier(0.22, 1, 0.36, 1) 1.9s;
+}
+
+.match-scene__lit {
+  opacity: 1;
+  animation: ember-coal-breathe 4.4s ease-in-out infinite;
+  transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Al apagarse: primero se enfría la brasa roja a carbón negro, y luego la escena se funde a negro */
+.stage.is-extinguished .match-scene__lit {
+  opacity: 0;
+  animation: none;
+}
+
+.stage.is-extinguished .match-scene__cold {
+  opacity: 0;
+}
+
+.stage:not(.is-extinguished) .match-scene__cold {
+  transition-delay: 0s;
+  transition-duration: 1.4s;
+}
+
+@keyframes ember-coal-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  45% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 0.8;
+  }
+}
+
+/* Ancla exacta sobre los poros incandescentes superiores de la cabeza retorcida */
+.match-scene__tip {
+  position: absolute;
+  left: 50.85%;
+  top: 70.2%;
+  width: 2px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* =========================================================
+   Canvas WebGL de humo volumétrico
+   ========================================================= */
+#smoke-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: default;
+  z-index: 5;
+}
+
+/* Botón interactivo posicionado dinámicamente sobre la cerilla */
+.match-hit {
+  position: fixed;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 10;
+  outline: none;
+  border-radius: 16px;
+}
+
+.match-hit:focus-visible {
+  outline: 1px solid rgba(198, 168, 107, 0.45);
+  outline-offset: 4px;
+}
+
+.match-hit.is-off {
+  pointer-events: none;
+}
+
+/* =========================================================
+   Remanente final minimalista (estética de la etiqueta)
+   ========================================================= */
+.remnant {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 2rem;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 2.4s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 2.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.remnant.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.remnant__brand {
+  font-size: 0.66rem;
+  font-weight: 400;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--gold-soft);
+  margin-bottom: 1rem;
+}
+
+.remnant__title {
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-style: italic;
+  font-size: clamp(1.9rem, 6vw, 2.75rem);
+  letter-spacing: 0.02em;
+  color: rgba(235, 230, 220, 0.9);
+  line-height: 1.15;
+  margin-bottom: 0.85rem;
+}
+
+.remnant__meta {
+  font-size: 0.72rem;
+  font-weight: 300;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(198, 168, 107, 0.42);
+  margin-bottom: 2.8rem;
+}
+
+.remnant__reignite {
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(198, 168, 107, 0.2);
+  border-radius: 999px;
+  padding: 0.62rem 1.45rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.65rem;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(198, 168, 107, 0.52);
+  cursor: pointer;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 1.6s ease 1.4s,
+    color 0.3s ease,
+    border-color 0.3s ease,
+    background-color 0.3s ease;
+}
+
+.remnant.is-visible .remnant__reignite {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.remnant__reignite:hover {
+  color: var(--ivory);
+  border-color: rgba(198, 168, 107, 0.55);
+  background-color: rgba(198, 168, 107, 0.06);
+}
+
+.remnant__reignite:active {
+  transform: scale(0.97);
+}

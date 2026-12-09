@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050505'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23e0531c'/%3E%3C/svg%3E"
+    />
+    <title>Humo Premium® — Reserva Corporativa</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@300;400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <main class="stage" id="stage">
+      <!-- Fotografía macro de cerilla gastada y retorcida sobre suelo oscuro -->
+      <div class="match-scene" id="match-scene" aria-hidden="true">
+        <img
+          class="match-scene__img match-scene__cold"
+          src="./matchstick-cold.jpg"
+          alt=""
+          draggable="false"
+        />
+        <img
+          class="match-scene__img match-scene__lit"
+          src="./matchstick-lit.jpg"
+          alt=""
+          draggable="false"
+        />
+        <!-- Punto exacto de emisión de humo sobre la cabeza porosa carbonizada -->
+        <span class="match-scene__tip" id="match-tip"></span>
+      </div>
+
+      <!-- Canvas WebGL volumétrico de humo (encima de la cerilla para integrarse de forma natural) -->
+      <canvas id="smoke-canvas" aria-hidden="true"></canvas>
+
+      <!-- Zona interactiva sobre la cerilla para apagar la brasa al clicar/tocar -->
+      <button
+        id="ember-source"
+        class="match-hit"
+        type="button"
+        aria-label="Apagar la brasa de la cerilla"
+      ></button>
+
+      <!-- Remanente final tras extinguirse el humo -->
+      <section
+        id="remnant"
+        class="remnant"
+        aria-live="polite"
+        aria-hidden="true"
+      >
+        <p class="remnant__brand">HUMO PREMIUM® · REF. MK-360-PRO</p>
+        <h1 class="remnant__title">Reserva agotada.</h1>
+        <p class="remnant__meta">ROI: 0 % · 100 % Data-Free</p>
+        <button id="reignite-btn" class="remnant__reignite" type="button">
+          Recargar reserva
+        </button>
+      </section>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
