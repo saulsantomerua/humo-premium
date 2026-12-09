@@ -32,6 +32,14 @@
         <span class="match-floor__shadow" id="match-shadow"></span>
       </div>
 
+      <!-- Caja de cerillas 3D Humo Premium® (aparece al recargar reserva) -->
+      <div
+        class="matchbox-stage"
+        id="matchbox-stage"
+        data-state="hidden"
+        aria-hidden="true"
+      ></div>
+
       <!-- Cerilla procedural fotorrealista generada a partir de texturas macro reales -->
       <div class="match-scene" id="match-scene" aria-hidden="true">
         <div class="match-scene__body">
@@ -54,6 +62,9 @@
 
       <!-- Canvas WebGL volumétrico de humo (encima de la cerilla para integrarse de forma natural) -->
       <canvas id="smoke-canvas" aria-hidden="true"></canvas>
+
+      <!-- Canvas 2D de llama viva, chispas de lija y pulso térmico -->
+      <canvas id="fx-canvas" aria-hidden="true"></canvas>
 
       <!-- Zona interactiva sobre la cerilla: arrastrar para moverla o clicar/tocar para apagar la brasa -->
       <button

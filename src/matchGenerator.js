@@ -736,3 +736,508 @@ export function generateProceduralMatch({ coldImg, litImg, coldCanvas, litCanvas
     geometry: built.geometry,
   };
 }
+
+// ============================================================================
+// Cerilla nueva (sin quemar) con combustión progresiva en tiempo real
+// - Base de madera anclada para que nunca salte en los dedos ni en el suelo al arder
+// - Cabeza de fósforo rojo carmesí mate que se carboniza al prender
+// - El frente de fuego avanza por la madera, carbonizándola y curvándola al vuelo
+// ============================================================================
+
+function paintFreshPhosphorusHead(ctx, tipNode, traits, alpha = 1) {
+  if (alpha <= 0.005) return;
+
+  const rx = 25.5 * traits.thicknessScale * traits.headScaleX;
+  const ry = 17.5 * traits.thicknessScale * traits.headScaleY;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(tipNode.x + 12 * traits.thicknessScale, tipNode.y);
+  ctx.rotate(tipNode.ang + traits.headTilt * 0.25);
+
+  // Silueta orgánica de gota de fósforo rodeando ligeramente el cuello de madera
+  ctx.beginPath();
+  ctx.moveTo(-rx * 0.92, -ry * 0.62);
+  ctx.bezierCurveTo(-rx * 0.25, -ry * 1.12, rx * 0.72, -ry * 1.02, rx * 0.96, -ry * 0.16);
+  ctx.bezierCurveTo(rx * 1.04, ry * 0.22, rx * 0.88, ry * 0.82, rx * 0.22, ry * 0.96);
+  ctx.bezierCurveTo(-rx * 0.38, ry * 1.04, -rx * 0.84, ry * 0.76, -rx * 0.96, ry * 0.52);
+  ctx.bezierCurveTo(-rx * 1.06, ry * 0.14, -rx * 1.04, -ry * 0.28, -rx * 0.92, -ry * 0.62);
+  ctx.closePath();
+
+  // Sombreado direccional de estudio (coherente con la veta de madera de matchstick-cold.jpg)
+  const grad = ctx.createRadialGradient(-rx * 0.18, -ry * 0.36, ry * 0.12, 0, 0, rx * 1.12);
+  grad.addColorStop(0, '#c03a2b');
+  grad.addColorStop(0.32, '#992219');
+  grad.addColorStop(0.72, '#69130f');
+  grad.addColorStop(1, '#330705');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Micro-textura mineral mate (fósforo granulado) recortada al contorno
+  ctx.save();
+  ctx.clip();
+  for (let i = 0; i < traits.headGrains.length; i++) {
+    const g = traits.headGrains[i];
+    ctx.fillStyle = g.light
+      ? `rgba(235, 130, 102, ${g.a.toFixed(3)})`
+      : `rgba(24, 4, 4, ${g.a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(g.ux * rx, g.uy * ry, g.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sutil brillo cálido superior izquierdo
+  const sheen = ctx.createRadialGradient(-rx * 0.26, -ry * 0.42, 0, -rx * 0.26, -ry * 0.42, rx * 0.56);
+  sheen.addColorStop(0, 'rgba(255, 198, 168, 0.22)');
+  sheen.addColorStop(1, 'rgba(255, 198, 168, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-rx * 1.2, -ry * 1.2, rx * 2.4, ry * 2.4);
+
+  // Sombra de contacto sutil en la unión con la madera
+  const neckShade = ctx.createLinearGradient(-rx * 1.05, 0, -rx * 0.55, 0);
+  neckShade.addColorStop(0, 'rgba(18, 5, 4, 0.42)');
+  neckShade.addColorStop(1, 'rgba(18, 5, 4, 0)');
+  ctx.fillStyle = neckShade;
+  ctx.fillRect(-rx * 1.1, -ry * 1.1, rx * 0.7, ry * 2.2);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function pickFreshMatchTraits() {
+  const headGrains = [];
+  for (let i = 0; i < 34; i++) {
+    const a = randRange(0, Math.PI * 2);
+    const d = Math.sqrt(Math.random()) * 0.9;
+    headGrains.push({
+      ux: Math.cos(a) * d,
+      uy: Math.sin(a) * d,
+      r: randRange(0.9, 2.3),
+      a: randRange(0.08, 0.24),
+      light: Math.random() < 0.35,
+    });
+  }
+
+  const embers = [];
+  const emberCount = 6 + Math.floor(Math.random() * 5);
+  for (let i = 0; i < emberCount; i++) {
+    embers.push({
+      a: randRange(0, Math.PI * 2),
+      distFrac: Math.sqrt(Math.random()) * 0.72,
+      rad: randRange(2.4, 6.8),
+      strength: randRange(0.42, 0.9),
+    });
+  }
+
+  const ashSpots = [];
+  for (let i = 0; i < 16; i++) {
+    ashSpots.push({
+      u: randRange(0.08, 0.96),
+      normalFrac: randRange(0.2, 0.9),
+      jx: randRange(-4, 4),
+      jy: randRange(-2.5, 2.5),
+      r: randRange(3.2, 9.5),
+      alpha: randRange(0.12, 0.28),
+    });
+  }
+
+  return {
+    lengthScale: randRange(0.96, 1.08),
+    thicknessScale: randRange(0.94, 1.06),
+    maxBendAmount: randRange(24, 54), // siempre se curva suavemente hacia arriba al carbonizarse
+    bendPower: randRange(1.55, 2.2),
+    kinkAmp: randRange(-6, 7),
+    kinkFreq: randRange(1.2, 2.0),
+    kinkPhase: randRange(0, Math.PI * 2),
+    charThinning: randRange(0.56, 0.78),
+    scorchWidth: randRange(0.08, 0.13),
+    roughSeed1: randRange(0, Math.PI * 2),
+    roughSeed2: randRange(0, Math.PI * 2),
+    headScaleX: randRange(0.92, 1.08),
+    headScaleY: randRange(0.92, 1.06),
+    headTilt: randRange(-0.12, 0.16),
+    headFlipY: Math.random() < 0.5,
+    woodGrainShift: randRange(0, 56),
+    woodTint: randRange(-0.55, 0.65),
+    ashAmount: randRange(0.14, 0.36),
+    endBevel: randRange(-2.4, 2.4),
+    emberIntensity: randRange(0.92, 1.18),
+    headGrains,
+    embers,
+    ashSpots,
+  };
+}
+
+/**
+ * Crea una sesión de cerilla nueva (intacta) capaz de re-renderizarse en tiempo real
+ * conforme arde y se consume desde la cabeza hacia la base de madera.
+ */
+export function createFreshMatchSession({ coldImg, litImg, coldCanvas, litCanvas }) {
+  ensureHeadSprites(coldImg, litImg);
+
+  coldCanvas.width = GEN_CANVAS_W;
+  coldCanvas.height = GEN_CANVAS_H;
+  litCanvas.width = GEN_CANVAS_W;
+  litCanvas.height = GEN_CANVAS_H;
+
+  const coldCtx = coldCanvas.getContext('2d');
+  const litCtx = litCanvas.getContext('2d');
+
+  // Buffer reutilizable para el resplandor de brasa sin crear canvas nuevos en cada fotograma
+  const glowLayer = document.createElement('canvas');
+  glowLayer.width = GEN_CANVAS_W;
+  glowLayer.height = GEN_CANVAS_H;
+  const gCtx = glowLayer.getContext('2d');
+
+  const traits = pickFreshMatchTraits();
+  const N = 120;
+  const shaftLen = 330 * traits.lengthScale;
+  const baseHalfH = 14.0 * traits.thicknessScale;
+
+  // Ancla fija de la base de madera: la zona sin quemar apoya exactamente en GEN_FLOOR_Y
+  const baseX = GEN_CANVAS_W * 0.5 - shaftLen * 0.5 - 12;
+  const baseY = GEN_FLOOR_Y - baseHalfH;
+  const fixedComX = baseX + shaftLen * 0.52;
+  const fixedComY = baseY;
+
+  function render(burnProgress = 0, { isBurning = false } = {}) {
+    const bp = clamp(burnProgress, 0, 0.88);
+    // 0..0.075: carbonización rápida de la cabeza; >0.05: avance del carbón por el palito
+    const headChar = clamp(bp / 0.075, 0, 1);
+    const shaftBurn = clamp((bp - 0.03) / 0.85, 0, 0.82);
+    const woodEnd = 1 - shaftBurn;
+
+    const spine = [];
+    const ds = 1 / N;
+    const stepLen = shaftLen * ds;
+    let curX = baseX;
+    let prevY = baseY;
+
+    // La curvatura crece de forma progresiva conforme avanza la carbonización
+    const effectiveBend = traits.maxBendAmount * Math.pow(clamp(shaftBurn / 0.72, 0, 1), 1.15);
+
+    for (let i = 0; i <= N; i++) {
+      const s = i * ds;
+      let y = baseY;
+
+      if (shaftBurn > 0.005 && s > woodEnd) {
+        const u = (s - woodEnd) / Math.max(0.05, 1 - woodEnd);
+        const curl = -effectiveBend * Math.pow(u, traits.bendPower);
+        const kink =
+          traits.kinkAmp *
+          Math.sin(u * Math.PI * traits.kinkFreq + traits.kinkPhase) *
+          u *
+          u *
+          clamp(shaftBurn / 0.4, 0, 1);
+        y = baseY + Math.min(0, curl + kink);
+      }
+
+      if (i > 0) {
+        const dy = y - prevY;
+        const dx = Math.sqrt(Math.max(stepLen * stepLen * 0.25, stepLen * stepLen - dy * dy));
+        curX += dx;
+      }
+      prevY = y;
+
+      let halfH = baseHalfH;
+      if (shaftBurn > 0.005 && s > woodEnd - 0.04) {
+        const charU = clamp((s - (woodEnd - 0.04)) / Math.max(0.08, 1.04 - woodEnd), 0, 1);
+        const smooth = charU * charU * (3 - 2 * charU);
+        const shrink = lerp(1.0, traits.charThinning, smooth);
+        const bump =
+          1 +
+          smooth *
+            (0.09 * Math.sin(charU * 14.5 + traits.roughSeed1) +
+              0.05 * Math.cos(charU * 27.0 + traits.roughSeed2));
+        const waist = 1 - 0.12 * Math.exp(-Math.pow((s - 0.94) / 0.09, 2)) * headChar;
+        halfH = baseHalfH * shrink * bump * waist;
+      } else if (s < 0.04) {
+        halfH = baseHalfH * lerp(0.95, 1.0, s / 0.04);
+      }
+
+      spine.push({ s, x: curX, y, halfH, ang: 0 });
+    }
+
+    for (let i = 0; i <= N; i++) {
+      const p0 = spine[Math.max(0, i - 2)];
+      const p1 = spine[Math.min(N, i + 2)];
+      spine[i].ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    }
+
+    const tipNode = spine[N];
+    const headScale = 0.56 * traits.thicknessScale;
+    const headSX = headScale * traits.headScaleX;
+    const headSY = headScale * traits.headScaleY;
+    const flipSignY = traits.headFlipY ? -1 : 1;
+    const headAngle = tipNode.ang + 0.34 * flipSignY + traits.headTilt;
+
+    // 1. Pintar el palito (madera intacta -> transición tostada -> carbón agrietado)
+    coldCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+    coldCtx.imageSmoothingEnabled = true;
+    coldCtx.imageSmoothingQuality = 'high';
+
+    const scorchHalf = traits.scorchWidth * 0.5;
+    const woodLimit = shaftBurn > 0.005 ? Math.max(0.06, woodEnd - scorchHalf) : 1.05;
+    const charStart = shaftBurn > 0.005 ? Math.min(0.96, woodEnd + scorchHalf) : 1.05;
+
+    for (let i = 0; i < N; i++) {
+      const p0 = spine[i];
+      const p1 = spine[i + 1];
+      const s = (p0.s + p1.s) * 0.5;
+      const mx = (p0.x + p1.x) * 0.5;
+      const my = (p0.y + p1.y) * 0.5;
+      const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const halfH = (p0.halfH + p1.halfH) * 0.5;
+
+      let srcX;
+      if (s <= woodLimit) {
+        const denom = Math.max(0.05, Math.min(1.0, woodLimit));
+        const u = clamp(s / denom, 0, 1);
+        srcX = 115 + traits.woodGrainShift + u * (364 - 115 - traits.woodGrainShift);
+      } else if (s <= charStart) {
+        const u = (s - woodLimit) / Math.max(0.02, charStart - woodLimit);
+        srcX = lerp(364, 462, u);
+      } else {
+        const u = (s - charStart) / Math.max(0.05, 1 - charStart);
+        srcX = lerp(462, 626, u);
+      }
+
+      const span = sampleSourceSpan(srcX);
+      const srcY = span.top;
+      const srcH = Math.max(8, span.bot - span.top);
+      const sliceW = segLen + 2.4;
+
+      coldCtx.save();
+      coldCtx.translate(mx, my);
+      coldCtx.rotate(p0.ang);
+      if (i === 0 && Math.abs(traits.endBevel) > 0.4) {
+        coldCtx.transform(1, 0, traits.endBevel * 0.04, 1, 0, 0);
+      }
+      coldCtx.drawImage(
+        coldImg,
+        srcX - 1.5,
+        srcY,
+        3.5,
+        srcH,
+        -sliceW * 0.5,
+        -halfH,
+        sliceW,
+        halfH * 2
+      );
+      coldCtx.restore();
+    }
+
+    // 2. Cabeza: fósforo rojo carmesí intacto -> cabeza porosa carbonizada real
+    if (headChar < 0.995) {
+      paintFreshPhosphorusHead(coldCtx, tipNode, traits, 1 - headChar * 0.92);
+    }
+    if (headChar > 0.01) {
+      coldCtx.save();
+      coldCtx.globalAlpha = clamp(headChar * 1.15, 0, 1);
+      coldCtx.translate(tipNode.x, tipNode.y);
+      coldCtx.rotate(headAngle);
+      coldCtx.scale(headSX, headSY * flipSignY);
+      coldCtx.drawImage(cachedHeadCold, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+      coldCtx.restore();
+    }
+
+    // 3. Matiz de madera y ceniza determinista sobre la silueta
+    coldCtx.save();
+    coldCtx.globalCompositeOperation = 'source-atop';
+
+    const woodEndPt = spine[clamp(Math.round(clamp(woodEnd, 0.05, 1) * N), 1, N)];
+    const startPt = spine[0];
+    const woodGrad = coldCtx.createLinearGradient(startPt.x, startPt.y, woodEndPt.x, woodEndPt.y);
+    if (traits.woodTint >= 0) {
+      const a = traits.woodTint * 0.14;
+      woodGrad.addColorStop(0, `rgba(178, 112, 54, ${a.toFixed(3)})`);
+      woodGrad.addColorStop(0.85, `rgba(148, 86, 36, ${(a * 0.85).toFixed(3)})`);
+      woodGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else {
+      const a = -traits.woodTint * 0.11;
+      woodGrad.addColorStop(0, `rgba(218, 224, 232, ${a.toFixed(3)})`);
+      woodGrad.addColorStop(0.85, `rgba(195, 200, 210, ${(a * 0.8).toFixed(3)})`);
+      woodGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    }
+    coldCtx.fillStyle = woodGrad;
+    coldCtx.fillRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+
+    if (shaftBurn > 0.12 && traits.ashAmount > 0.04) {
+      const ashScale = clamp((shaftBurn - 0.12) / 0.45, 0, 1);
+      for (let k = 0; k < traits.ashSpots.length; k++) {
+        const spot = traits.ashSpots[k];
+        const s = lerp(woodEnd + 0.06, 0.98, spot.u);
+        if (s > 1) continue;
+        const node = spine[clamp(Math.round(s * N), 0, N)];
+        const nx = Math.sin(node.ang);
+        const ny = -Math.cos(node.ang);
+        const ax = node.x + nx * node.halfH * spot.normalFrac + spot.jx;
+        const ay = node.y + ny * node.halfH * spot.normalFrac + spot.jy;
+        const g = coldCtx.createRadialGradient(ax, ay, 0, ax, ay, spot.r);
+        const alpha = traits.ashAmount * spot.alpha * ashScale;
+        g.addColorStop(0, `rgba(175, 178, 184, ${alpha.toFixed(3)})`);
+        g.addColorStop(1, 'rgba(175, 178, 184, 0)');
+        coldCtx.fillStyle = g;
+        coldCtx.beginPath();
+        coldCtx.arc(ax, ay, spot.r, 0, Math.PI * 2);
+        coldCtx.fill();
+      }
+    }
+    coldCtx.restore();
+
+    // Calcular centro de la cabeza y frente de combustión
+    const headCenterX = tipNode.x + Math.cos(tipNode.ang) * 18 * traits.thicknessScale;
+    const headCenterY = tipNode.y + Math.sin(tipNode.ang) * 18 * traits.thicknessScale;
+    const burnFrontS = bp < 0.06 ? 1.0 : clamp(woodEnd + 0.035, 0.08, 1.0);
+    const burnFrontNode = spine[clamp(Math.round(burnFrontS * N), 0, N)];
+    const burnFrontX = bp < 0.06 ? headCenterX : burnFrontNode.x;
+    const burnFrontY = bp < 0.06 ? headCenterY - 4 : burnFrontNode.y - burnFrontNode.halfH * 0.45;
+
+    // 4. Pintar capa litCanvas (incandescencia real en la cabeza y frente de combustión)
+    litCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+    litCtx.drawImage(coldCanvas, 0, 0);
+
+    if (bp > 0.002 || isBurning) {
+      gCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+
+      // Resplandor real de los poros de la cabeza (más vivo cuando la cabeza aún está caliente)
+      const headHeat = clamp(1.15 - shaftBurn * 0.85, 0.28, 1.0) * clamp(headChar * 1.4, 0.25, 1.0);
+      gCtx.save();
+      gCtx.translate(tipNode.x, tipNode.y);
+      gCtx.rotate(headAngle);
+      gCtx.scale(headSX, headSY * flipSignY);
+      gCtx.globalAlpha = clamp(0.85 * traits.emberIntensity * headHeat, 0, 1);
+      gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+      gCtx.restore();
+
+      // Micro-poros incandescentes sobre la cabeza
+      const headRadius = 21 * traits.thicknessScale;
+      for (let i = 0; i < traits.embers.length; i++) {
+        const e = traits.embers[i];
+        const dist = e.distFrac * headRadius;
+        const px = headCenterX + Math.cos(e.a) * dist * 1.08;
+        const py = headCenterY + Math.sin(e.a) * dist * 0.82;
+        const rad = e.rad * traits.thicknessScale;
+        const str = e.strength * traits.emberIntensity * headHeat;
+
+        const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
+        grad.addColorStop(0, `rgba(255, 182, 96, ${(str * 0.72).toFixed(3)})`);
+        grad.addColorStop(0.38, `rgba(242, 86, 26, ${(str * 0.78).toFixed(3)})`);
+        grad.addColorStop(0.75, `rgba(176, 36, 8, ${(str * 0.34).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
+        gCtx.fillStyle = grad;
+        gCtx.beginPath();
+        gCtx.arc(px, py, rad, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+
+      // Anillo de brasa viva justo en el frente de combustión (donde se une madera y carbón)
+      if (shaftBurn > 0.02) {
+        const frontRadius = (isBurning ? 26 : 19) * traits.thicknessScale;
+        const frontStrength = isBurning ? 0.98 : 0.88;
+        const fg = gCtx.createRadialGradient(
+          burnFrontNode.x,
+          burnFrontNode.y,
+          0,
+          burnFrontNode.x,
+          burnFrontNode.y,
+          frontRadius
+        );
+        fg.addColorStop(0, `rgba(255, 205, 112, ${(frontStrength * 0.88).toFixed(3)})`);
+        fg.addColorStop(0.35, `rgba(244, 96, 26, ${(frontStrength * 0.82).toFixed(3)})`);
+        fg.addColorStop(0.72, `rgba(176, 34, 8, ${(frontStrength * 0.42).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(110, 16, 0, 0)');
+        gCtx.fillStyle = fg;
+        gCtx.beginPath();
+        gCtx.arc(burnFrontNode.x, burnFrontNode.y, frontRadius, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+
+      litCtx.save();
+      litCtx.globalCompositeOperation = 'source-atop';
+      litCtx.drawImage(glowLayer, 0, 0);
+      litCtx.globalCompositeOperation = 'lighter';
+      litCtx.globalAlpha = isBurning ? 0.42 : 0.3;
+      litCtx.drawImage(glowLayer, 0, 0);
+      litCtx.restore();
+    }
+
+    // 5. Geometría física y puntos de referencia (anclados al mismo CoM fijo)
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const expand = (x, y) => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+
+    for (let i = 0; i <= N; i += 4) {
+      const p = spine[i];
+      const nx = -Math.sin(p.ang);
+      const ny = Math.cos(p.ang);
+      expand(p.x + nx * p.halfH, p.y + ny * p.halfH);
+      expand(p.x - nx * p.halfH, p.y - ny * p.halfH);
+    }
+    const headMargin = 28 * traits.thicknessScale;
+    expand(headCenterX + headMargin, headCenterY - headMargin * 0.72);
+    expand(headCenterX + headMargin, headCenterY + headMargin * 0.72);
+
+    const hullRaw = [];
+    const sampleIdxs = [0, Math.round(N * clamp(woodEnd, 0.15, 0.85)), Math.round(N * 0.7), N];
+    for (const idx of sampleIdxs) {
+      const p = spine[clamp(idx, 0, N)];
+      const nx = -Math.sin(p.ang);
+      const ny = Math.cos(p.ang);
+      hullRaw.push({ x: p.x + nx * p.halfH, y: p.y + ny * p.halfH });
+      hullRaw.push({ x: p.x - nx * p.halfH, y: p.y - ny * p.halfH });
+    }
+    hullRaw.push(
+      { x: headCenterX + headMargin * 0.88, y: headCenterY },
+      { x: headCenterX, y: headCenterY - headMargin * 0.62 },
+      { x: headCenterX, y: Math.min(GEN_FLOOR_Y, headCenterY + headMargin * 0.62) }
+    );
+
+    const hullPoints = hullRaw.map((p) => ({
+      x: p.x - fixedComX,
+      y: p.y - fixedComY,
+    }));
+
+    // El punto de emisión de humo/llama sigue el frente activo (en la cabeza al inicio, y en el borde de brasa conforme se consume)
+    const tipX = shaftBurn > 0.12 ? burnFrontX : headCenterX;
+    const tipY = shaftBurn > 0.12 ? burnFrontY : headCenterY - 8 * traits.thicknessScale;
+
+    return {
+      burnProgress: bp,
+      shaftBurn,
+      woodEnd,
+      geometry: {
+        width: GEN_CANVAS_W,
+        height: GEN_CANVAS_H,
+        comX: fixedComX,
+        comY: fixedComY,
+        floorY: GEN_FLOOR_Y,
+        tipX,
+        tipY,
+        headX: headCenterX,
+        headY: headCenterY,
+        burnFrontX,
+        burnFrontY,
+        woodStartX: spine[0].x,
+        woodEndX: spine[N].x,
+        stickLeftX: minX,
+        stickRightX: maxX,
+        stickTopY: minY,
+        stickBotY: Math.max(maxY, GEN_FLOOR_Y),
+        hullPoints,
+      },
+    };
+  }
+
+  return {
+    traits,
+    render,
+  };
+}

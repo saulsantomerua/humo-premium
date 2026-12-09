@@ -695,6 +695,18 @@ export class MatchPhysicsBody {
       x: (geometry.tipX - geometry.comX) * signX * this.pxScale,
       y: (geometry.tipY - geometry.comY) * this.pxScale,
     };
+    const hx = geometry.headX !== undefined ? geometry.headX : geometry.tipX;
+    const hy = geometry.headY !== undefined ? geometry.headY : geometry.tipY;
+    this.headRel = {
+      x: (hx - geometry.comX) * signX * this.pxScale,
+      y: (hy - geometry.comY) * this.pxScale,
+    };
+    const bfx = geometry.burnFrontX !== undefined ? geometry.burnFrontX : geometry.tipX;
+    const bfy = geometry.burnFrontY !== undefined ? geometry.burnFrontY : geometry.tipY;
+    this.burnFrontRel = {
+      x: (bfx - geometry.comX) * signX * this.pxScale,
+      y: (bfy - geometry.comY) * this.pxScale,
+    };
 
     this.localMinX = (stickLeftU - comU) * restRect.width;
     this.localMaxX = (stickRightU - comU) * restRect.width;
@@ -744,16 +756,47 @@ export class MatchPhysicsBody {
     }
   }
 
-  beginGrab(pointerX, pointerY) {
-    const c = Math.cos(-this.angle);
-    const s = Math.sin(-this.angle);
-    const relX = pointerX - this.x;
-    const relY = pointerY - this.y;
-    const lx = relX * c - relY * s;
-    const ly = relX * s + relY * c;
+  updateGeometry(geometry) {
+    if (!geometry || !this.restRect) return;
+    this.configure({
+      vw: this.vw,
+      vh: this.vh,
+      restRect: this.restRect,
+      geometry,
+      flipped: this.flipped,
+    });
+  }
 
-    this.grabLocalX = clamp(lx, this.localMinX, this.localMaxX);
-    this.grabLocalY = clamp(ly, this.localMinY, this.localMaxY);
+  beginGrab(pointerX, pointerY, opts = null) {
+    if (opts && typeof opts.grabLocalFrac === 'number') {
+      const lx = this.localMinX + (this.localMaxX - this.localMinX) * clamp(opts.grabLocalFrac, 0.05, 0.95);
+      const ly = (this.localMinY + this.localMaxY) * 0.5;
+      this.grabLocalX = lx;
+      this.grabLocalY = ly;
+      if (typeof opts.holdAngle === 'number') {
+        this.angle = opts.holdAngle;
+      }
+      // Colocar la cerilla inmediatamente con el punto de pellizco bajo el puntero
+      const c = Math.cos(this.angle);
+      const s = Math.sin(this.angle);
+      const rx = lx * c - ly * s;
+      const ry = lx * s + ly * c;
+      this.x = clamp(pointerX - rx, 16, this.vw - 16);
+      this.y = clamp(pointerY - ry, 16, this.floorY);
+      this.vx = 0;
+      this.vy = 0;
+      this.omega = 0;
+    } else {
+      const c = Math.cos(-this.angle);
+      const s = Math.sin(-this.angle);
+      const relX = pointerX - this.x;
+      const relY = pointerY - this.y;
+      const lx = relX * c - relY * s;
+      const ly = relX * s + relY * c;
+
+      this.grabLocalX = clamp(lx, this.localMinX, this.localMaxX);
+      this.grabLocalY = clamp(ly, this.localMinY, this.localMaxY);
+    }
 
     const tx = clamp(pointerX, 10, this.vw - 10);
     const ty = clamp(pointerY, 10, this.vh - 6);
@@ -766,7 +809,7 @@ export class MatchPhysicsBody {
     this.pointerIdleTime = 0;
 
     // Mantener la orientación actual con sujeción orgánica de dedos
-    this.holdBaseAngle = this.angle;
+    this.holdBaseAngle = opts && typeof opts.holdAngle === 'number' ? opts.holdAngle : this.angle;
     this.isGrabbed = true;
     this.settled = false;
     this.calmTime = 0;
@@ -1120,9 +1163,23 @@ export class MatchPhysicsBody {
 
     const c = Math.cos(this.angle);
     const s = Math.sin(this.angle);
-    const tipX = this.x + this.tipRel.x * c - this.tipRel.y * s;
-    const tipY = this.y + this.tipRel.x * s + this.tipRel.y * c;
+    const tipRx = this.tipRel.x * c - this.tipRel.y * s;
+    const tipRy = this.tipRel.x * s + this.tipRel.y * c;
+    const tipX = this.x + tipRx;
+    const tipY = this.y + tipRy;
     const tipHeight = Math.max(0, this.floorY - tipY);
+    const tipVx = this.vx - this.omega * tipRy;
+    const tipVy = this.vy + this.omega * tipRx;
+
+    const headX = this.x + this.headRel.x * c - this.headRel.y * s;
+    const headY = this.y + this.headRel.x * s + this.headRel.y * c;
+    const burnFrontX = this.x + this.burnFrontRel.x * c - this.burnFrontRel.y * s;
+    const burnFrontY = this.y + this.burnFrontRel.x * s + this.burnFrontRel.y * c;
+
+    const grabX = this.x + this.grabLocalX * c - this.grabLocalY * s;
+    const grabY = this.y + this.grabLocalX * s + this.grabLocalY * c;
+    const grabSpan = Math.max(1, this.localMaxX - this.localMinX);
+    const grabFrac = clamp((this.grabLocalX - this.localMinX) / grabSpan, 0, 1);
 
     return {
       x: this.x,
@@ -1139,6 +1196,15 @@ export class MatchPhysicsBody {
       tipX,
       tipY,
       tipHeight,
+      tipVx,
+      tipVy,
+      headX,
+      headY,
+      burnFrontX,
+      burnFrontY,
+      grabX,
+      grabY,
+      grabFrac,
       bounds,
       impactFlash: this.impactFlash,
       speed: Math.hypot(this.vx, this.vy),
