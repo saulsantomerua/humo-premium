@@ -1,0 +1,739 @@
+// ============================================================================
+// Humo Premium® — Generador procedural fotorrealista de cerillas gastadas
+// - Utiliza las fotografías macro reales (matchstick-cold.jpg / matchstick-lit.jpg)
+//   como atlas de textura (veta de madera, transición tostada, carbón agrietado y
+//   cabeza porosa incandescente) para sintetizar una cerilla única en cada carga.
+// - Randomiza nivel de desgaste/quemado, curvatura, torsión, longitud, grosor,
+//   forma de cabeza, ceniza, tono de madera y constelación de poros incandescentes.
+// - Calcula la geometría física exacta (centro de masa, casco de colisión, apoyo
+//   equilibrado sobre el suelo y punta exacta de emisión de humo).
+// ============================================================================
+
+export const GEN_CANVAS_W = 560;
+export const GEN_CANVAS_H = 260;
+export const GEN_FLOOR_Y = 224;
+
+// Perfil vertical exacto (topY, botY) de la cerilla dentro de las fotos 1344x756
+// Ligeramente retraído hacia el interior para excluir el 100 % del fondo de pizarra
+const SRC_PROFILE = [
+  { x: 113, top: 557, bot: 600 },
+  { x: 140, top: 556, bot: 601 },
+  { x: 250, top: 555, bot: 601 },
+  { x: 370, top: 556, bot: 601 },
+  { x: 432, top: 559, bot: 600 },
+  { x: 485, top: 560, bot: 598 },
+  { x: 530, top: 561, bot: 595 },
+  { x: 572, top: 552, bot: 587 },
+  { x: 610, top: 541, bot: 576 },
+  { x: 634, top: 531, bot: 571 },
+];
+
+// Contorno exacto de la cabeza porosa en 1344x756
+const HEAD_BOX = { x: 622, y: 506, w: 104, h: 76 };
+const HEAD_PIVOT_IN_BOX = { x: 636 - HEAD_BOX.x, y: 550 - HEAD_BOX.y }; // unión cuello-cabeza
+const HEAD_CONTOUR_LOCAL = [
+  [628, 533],
+  [648, 520],
+  [668, 513],
+  [686, 511],
+  [702, 514],
+  [714, 523],
+  [720, 536],
+  [717, 549],
+  [706, 560],
+  [689, 568],
+  [667, 571],
+  [646, 574],
+  [629, 571],
+].map(([x, y]) => [x - HEAD_BOX.x, y - HEAD_BOX.y]);
+
+// Caché de recortes de cabeza extraídos de las fotos reales (una sola vez por sesión)
+let cachedHeadCold = null;
+let cachedHeadGlow = null;
+
+function randRange(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function sampleSourceSpan(srcX) {
+  if (srcX <= SRC_PROFILE[0].x) return SRC_PROFILE[0];
+  const last = SRC_PROFILE[SRC_PROFILE.length - 1];
+  if (srcX >= last.x) return last;
+
+  for (let i = 0; i < SRC_PROFILE.length - 1; i++) {
+    const a = SRC_PROFILE[i];
+    const b = SRC_PROFILE[i + 1];
+    if (srcX >= a.x && srcX <= b.x) {
+      const t = (srcX - a.x) / (b.x - a.x);
+      return {
+        top: lerp(a.top, b.top, t),
+        bot: lerp(a.bot, b.bot, t),
+      };
+    }
+  }
+  return last;
+}
+
+function traceContour(ctx, pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const mx = (prev[0] + curr[0]) * 0.5;
+    const my = (prev[1] + curr[1]) * 0.5;
+    ctx.quadraticCurveTo(prev[0], prev[1], mx, my);
+  }
+  ctx.closePath();
+}
+
+function ensureHeadSprites(coldImg, litImg) {
+  if (cachedHeadCold && cachedHeadGlow) return;
+
+  const { x, y, w, h } = HEAD_BOX;
+
+  // 1. Cabeza fría recortada con contorno suave (sin pizarra)
+  const coldC = document.createElement('canvas');
+  coldC.width = w;
+  coldC.height = h;
+  const cCtx = coldC.getContext('2d');
+  cCtx.save();
+  traceContour(cCtx, HEAD_CONTOUR_LOCAL);
+  cCtx.clip();
+  cCtx.drawImage(coldImg, x, y, w, h, 0, 0, w, h);
+  cCtx.restore();
+
+  // 2. Delta real de incandescencia (lit - cold) de los poros de la cabeza
+  const litC = document.createElement('canvas');
+  litC.width = w;
+  litC.height = h;
+  const lCtx = litC.getContext('2d');
+  lCtx.save();
+  traceContour(lCtx, HEAD_CONTOUR_LOCAL);
+  lCtx.clip();
+  lCtx.drawImage(litImg, x, y, w, h, 0, 0, w, h);
+  lCtx.restore();
+
+  const coldData = cCtx.getImageData(0, 0, w, h);
+  const litData = lCtx.getImageData(0, 0, w, h);
+  const glowC = document.createElement('canvas');
+  glowC.width = w;
+  glowC.height = h;
+  const gCtx = glowC.getContext('2d');
+  const glowData = gCtx.createImageData(w, h);
+
+  const cd = coldData.data;
+  const ld = litData.data;
+  const gd = glowData.data;
+
+  for (let i = 0; i < cd.length; i += 4) {
+    const a = cd[i + 3];
+    if (a < 8) continue;
+    const dr = Math.max(0, ld[i] - cd[i]);
+    const dg = Math.max(0, ld[i + 1] - cd[i + 1]);
+    const db = Math.max(0, ld[i + 2] - cd[i + 2]);
+    // Aislar solo los píxeles cálidos incandescentes (rojos/naranjas sobre el carbón)
+    const warmth = dr - db * 0.65;
+    if (warmth > 8) {
+      const boost = 1.35;
+      gd[i] = Math.min(255, Math.round(dr * boost));
+      gd[i + 1] = Math.min(255, Math.round(dg * boost * 0.92));
+      gd[i + 2] = Math.min(255, Math.round(db * 0.55));
+      gd[i + 3] = Math.min(255, Math.round(Math.min(1, warmth / 55) * a));
+    }
+  }
+  gCtx.putImageData(glowData, 0, 0);
+
+  cachedHeadCold = coldC;
+  cachedHeadGlow = glowC;
+}
+
+/**
+ * Crea un perfil orgánico único de desgaste, curvatura y proporciones.
+ */
+function pickMatchTraits() {
+  // Arquetipo de desgaste/forma para garantizar variedad visual real entre cargas
+  const r = Math.random();
+  let burnRatio;
+  let bendAmount;
+  let kinkAmp;
+
+  if (r < 0.28) {
+    // Poco gastada: mucha madera limpia, cuello carbonizado corto
+    burnRatio = randRange(0.16, 0.29);
+    bendAmount = randRange(-4, 24);
+    kinkAmp = randRange(-4, 5);
+  } else if (r < 0.58) {
+    // Clásica medio quemada con curva ascendente variada
+    burnRatio = randRange(0.36, 0.54);
+    bendAmount = randRange(14, 56);
+    kinkAmp = randRange(-8, 10);
+  } else if (r < 0.86) {
+    // Muy consumida y retorcida: poca madera intacta, largo tramo carbonizado y curvado
+    burnRatio = randRange(0.60, 0.78);
+    bendAmount = randRange(20, 68);
+    kinkAmp = randRange(-14, 15);
+  } else {
+    // Recta o levemente caída hacia delante (cerilla rígida / menos retorcida)
+    burnRatio = randRange(0.24, 0.62);
+    bendAmount = randRange(-12, 8);
+    kinkAmp = randRange(-4, 5);
+  }
+
+  return {
+    burnRatio,
+    lengthScale: randRange(0.82, 1.18),
+    thicknessScale: randRange(0.86, 1.14),
+    bendAmount,
+    bendPower: randRange(1.5, 2.35),
+    kinkAmp,
+    kinkFreq: randRange(1.1, 2.2),
+    kinkPhase: randRange(0, Math.PI * 2),
+    charThinning: randRange(0.52, 0.84),
+    scorchWidth: randRange(0.08, 0.17),
+    roughSeed1: randRange(0, Math.PI * 2),
+    roughSeed2: randRange(0, Math.PI * 2),
+    headScaleX: randRange(0.84, 1.16),
+    headScaleY: randRange(0.84, 1.15),
+    headTilt: randRange(-0.16, 0.20),
+    headFlipY: Math.random() < 0.5,
+    woodGrainShift: randRange(0, 62),
+    woodTint: randRange(-1, 1), // -1 más pálida/fría, +1 más tostada/cálida
+    ashAmount: Math.random() < 0.65 ? randRange(0.08, 0.44) : 0,
+    endBevel: randRange(-3.5, 3.5),
+    emberIntensity: randRange(0.82, 1.18),
+    emberCount: 5 + Math.floor(Math.random() * 6),
+    neckEmberCrack: Math.random() < 0.42,
+  };
+}
+
+/**
+ * Encuentra el ángulo de equilibrio estático del borde inferior del casco convexo
+ * que abarca la coordenada horizontal del centro de masa (comX), de modo que
+ * la cerilla apoye completamente estable y a ras del suelo sin flotar ni hundirse.
+ */
+function findEquilibriumSupport(bottomPoints, comX) {
+  let bestLeft = null;
+  let bestRight = null;
+  let bestSpan = -1;
+
+  for (let i = 0; i < bottomPoints.length; i++) {
+    const a = bottomPoints[i];
+    if (a.x >= comX - 4) continue;
+    for (let j = 0; j < bottomPoints.length; j++) {
+      const b = bottomPoints[j];
+      if (b.x <= comX + 4) continue;
+
+      // Comprobar que ningún otro punto queda por debajo de la recta a-b
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      let valid = true;
+      for (let k = 0; k < bottomPoints.length; k++) {
+        const p = bottomPoints[k];
+        const lineY = a.y + ((p.x - a.x) / dx) * dy;
+        if (p.y > lineY + 1.2) {
+          valid = false;
+          break;
+        }
+      }
+
+      if (valid && dx > bestSpan) {
+        bestSpan = dx;
+        bestLeft = a;
+        bestRight = b;
+      }
+    }
+  }
+
+  if (!bestLeft || !bestRight) {
+    return 0;
+  }
+  return Math.atan2(bestRight.y - bestLeft.y, bestRight.x - bestLeft.x);
+}
+
+function buildSpineAndGeometry(traits) {
+  const N = 150;
+  const shaftLen = 330 * traits.lengthScale;
+  const baseHalfH = 14.0 * traits.thicknessScale;
+  const woodEnd = 1 - traits.burnRatio;
+
+  // 1. Construir la espina en espacio local (madera recta + tramo carbonizado curvado)
+  const rawPts = [];
+  let curX = 0;
+  const ds = 1 / N;
+  const stepLen = shaftLen * ds;
+
+  let prevY = 0;
+  for (let i = 0; i <= N; i++) {
+    const s = i * ds;
+    let y = 0;
+
+    if (s > woodEnd) {
+      const u = (s - woodEnd) / Math.max(0.05, 1 - woodEnd);
+      const curl = -traits.bendAmount * Math.pow(u, traits.bendPower);
+      const kink =
+        traits.kinkAmp *
+        Math.sin(u * Math.PI * traits.kinkFreq + traits.kinkPhase) *
+        u *
+        u;
+      y = curl + kink;
+    }
+
+    if (i > 0) {
+      const dy = y - prevY;
+      // Preservar longitud de arco real cuando el carbón se curva mucho
+      const dx = Math.sqrt(Math.max(stepLen * stepLen * 0.25, stepLen * stepLen - dy * dy));
+      curX += dx;
+    }
+    prevY = y;
+
+    // Grosor local: madera firme -> contracción orgánica irregular del carbón
+    let halfH = baseHalfH;
+    if (s > woodEnd - 0.04) {
+      const charU = clamp((s - (woodEnd - 0.04)) / Math.max(0.08, 1.04 - woodEnd), 0, 1);
+      const smooth = charU * charU * (3 - 2 * charU);
+      const shrink = lerp(1.0, traits.charThinning, smooth);
+      // Irregularidad micro-orgánica del carbón agrietado
+      const bump =
+        1 +
+        smooth *
+          (0.10 * Math.sin(charU * 14.5 + traits.roughSeed1) +
+            0.06 * Math.cos(charU * 27.0 + traits.roughSeed2));
+      // Leve estrechamiento justo antes de la cabeza porosa
+      const waist = 1 - 0.14 * Math.exp(-Math.pow((s - 0.94) / 0.09, 2));
+      halfH = baseHalfH * shrink * bump * waist;
+    } else if (s < 0.04) {
+      // Leve biselado natural en el corte izquierdo de la madera
+      halfH = baseHalfH * lerp(0.95, 1.0, s / 0.04);
+    }
+
+    rawPts.push({ s, x: curX, y, halfH });
+  }
+
+  // Calcular tangentes en cada punto de la espina
+  for (let i = 0; i <= N; i++) {
+    const p0 = rawPts[Math.max(0, i - 2)];
+    const p1 = rawPts[Math.min(N, i + 2)];
+    rawPts[i].ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+  }
+
+  const tipNode = rawPts[N];
+  const headScale = 0.56 * traits.thicknessScale;
+  const headSX = headScale * traits.headScaleX;
+  const headSY = headScale * traits.headScaleY;
+  const flipSignY = traits.headFlipY ? -1 : 1;
+  // En la foto original la cabeza apunta -0.34 rad hacia arriba; al espejar en Y apunta +0.34 rad
+  const headAngle = tipNode.ang + 0.34 * flipSignY + traits.headTilt;
+
+  // Transformar el contorno de la cabeza al espacio local de la espina
+  const hc = Math.cos(headAngle);
+  const hs = Math.sin(headAngle);
+  const headWorldPts = HEAD_CONTOUR_LOCAL.map(([lx, ly]) => {
+    const rx = (lx - HEAD_PIVOT_IN_BOX.x) * headSX;
+    const ry = (ly - HEAD_PIVOT_IN_BOX.y) * headSY * flipSignY;
+    return {
+      x: tipNode.x + rx * hc - ry * hs,
+      y: tipNode.y + rx * hs + ry * hc,
+    };
+  });
+
+  // Centro de la cabeza (para masa y emisión)
+  let headCx = 0;
+  let headCy = 0;
+  for (const p of headWorldPts) {
+    headCx += p.x;
+    headCy += p.y;
+  }
+  headCx /= headWorldPts.length;
+  headCy /= headWorldPts.length;
+
+  // 2. Centro de masa ponderado (madera densa > cabeza > carbón ligero)
+  let sumM = 0;
+  let sumMx = 0;
+  let sumMy = 0;
+  for (let i = 0; i <= N; i += 2) {
+    const p = rawPts[i];
+    const density = p.s <= woodEnd ? 1.0 : 0.24;
+    const m = density * p.halfH;
+    sumM += m;
+    sumMx += m * p.x;
+    sumMy += m * p.y;
+  }
+  const headMass = 14 * traits.thicknessScale * traits.headScaleX * traits.headScaleY;
+  sumM += headMass;
+  sumMx += headMass * headCx;
+  sumMy += headMass * headCy;
+
+  let rawComX = sumMx / sumM;
+  let rawComY = sumMy / sumM;
+
+  // 3. Puntos candidatos del contorno inferior para nivelar exactamente al suelo
+  const bottomCandidates = [];
+  for (let i = 0; i <= N; i += 8) {
+    const p = rawPts[i];
+    const nx = -Math.sin(p.ang);
+    const ny = Math.cos(p.ang);
+    bottomCandidates.push({
+      x: p.x + nx * p.halfH,
+      y: p.y + ny * p.halfH,
+    });
+  }
+  for (const p of headWorldPts) {
+    bottomCandidates.push(p);
+  }
+
+  // Asegurar que el CoM siempre queda dentro del soporte horizontal de la cerilla
+  const minBotX = Math.min(...bottomCandidates.map((p) => p.x));
+  const maxBotX = Math.max(...bottomCandidates.map((p) => p.x));
+  rawComX = clamp(rawComX, minBotX + 18, maxBotX - 18);
+
+  const eqAngle = findEquilibriumSupport(bottomCandidates, rawComX);
+  const rc = Math.cos(-eqAngle);
+  const rs = Math.sin(-eqAngle);
+
+  const rotPt = (x, y) => ({
+    x: x * rc - y * rs,
+    y: x * rs + y * rc,
+  });
+
+  // Rotar espina y cabeza al ángulo de equilibrio estático
+  const leveledPts = rawPts.map((p) => {
+    const r = rotPt(p.x, p.y);
+    return { s: p.s, x: r.x, y: r.y, halfH: p.halfH, ang: p.ang - eqAngle };
+  });
+  const leveledHeadPts = headWorldPts.map((p) => rotPt(p.x, p.y));
+  const leveledHeadAngle = headAngle - eqAngle;
+  const leveledCom = rotPt(rawComX, rawComY);
+
+  // Calcular bounding box para centrar horizontalmente y apoyar exactamente en GEN_FLOOR_Y
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const expand = (x, y) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const p of leveledPts) {
+    const nx = -Math.sin(p.ang);
+    const ny = Math.cos(p.ang);
+    expand(p.x + nx * p.halfH, p.y + ny * p.halfH);
+    expand(p.x - nx * p.halfH, p.y - ny * p.halfH);
+  }
+  for (const p of leveledHeadPts) {
+    expand(p.x, p.y);
+  }
+
+  const offsetX = GEN_CANVAS_W * 0.5 - (minX + maxX) * 0.5;
+  const offsetY = GEN_FLOOR_Y - maxY;
+
+  const spine = leveledPts.map((p) => ({
+    s: p.s,
+    x: p.x + offsetX,
+    y: p.y + offsetY,
+    halfH: p.halfH,
+    ang: p.ang,
+  }));
+  const headPoly = leveledHeadPts.map((p) => ({
+    x: p.x + offsetX,
+    y: p.y + offsetY,
+  }));
+  const comX = leveledCom.x + offsetX;
+  const comY = leveledCom.y + offsetY;
+
+  // Punto exacto de emisión de humo: centro superior de la cabeza porosa
+  let headMinY = Infinity;
+  let headSumX = 0;
+  let headSumY = 0;
+  for (const p of headPoly) {
+    if (p.y < headMinY) headMinY = p.y;
+    headSumX += p.x;
+    headSumY += p.y;
+  }
+  const headCenterX = headSumX / headPoly.length;
+  const headCenterY = headSumY / headPoly.length;
+  const tipX = headCenterX;
+  const tipY = lerp(headMinY, headCenterY, 0.34);
+
+  // Construir casco de colisión compacto (8-10 puntos reales de esta cerilla) relativos al CoM
+  const hullRaw = [];
+  const sampleIdxs = [0, Math.round(N * woodEnd), Math.round(N * 0.65), Math.round(N * 0.85), N];
+  for (const idx of sampleIdxs) {
+    const p = spine[clamp(idx, 0, N)];
+    const nx = -Math.sin(p.ang);
+    const ny = Math.cos(p.ang);
+    hullRaw.push({ x: p.x + nx * p.halfH, y: p.y + ny * p.halfH });
+    if (idx === 0 || idx === N) {
+      hullRaw.push({ x: p.x - nx * p.halfH, y: p.y - ny * p.halfH });
+    }
+  }
+  // Añadir los extremos superior, derecho e inferior de la cabeza
+  let hTop = headPoly[0];
+  let hRight = headPoly[0];
+  let hBot = headPoly[0];
+  for (const p of headPoly) {
+    if (p.y < hTop.y) hTop = p;
+    if (p.x > hRight.x) hRight = p;
+    if (p.y > hBot.y) hBot = p;
+  }
+  hullRaw.push(hTop, hRight, hBot);
+
+  const hullPoints = hullRaw.map((p) => ({
+    x: p.x - comX,
+    y: p.y - comY,
+  }));
+
+  return {
+    spine,
+    woodEnd,
+    headPoly,
+    headCenterX,
+    headCenterY,
+    headAngle: leveledHeadAngle,
+    headSX,
+    headSY,
+    flipSignY,
+    geometry: {
+      width: GEN_CANVAS_W,
+      height: GEN_CANVAS_H,
+      comX,
+      comY,
+      floorY: GEN_FLOOR_Y,
+      tipX,
+      tipY,
+      stickLeftX: minX + offsetX,
+      stickRightX: maxX + offsetX,
+      stickTopY: minY + offsetY,
+      stickBotY: maxY + offsetY,
+      hullPoints,
+    },
+  };
+}
+
+function paintColdMatch(ctx, coldImg, traits, built) {
+  const { spine, woodEnd, headAngle, headSX, headSY, flipSignY } = built;
+  const N = spine.length - 1;
+
+  ctx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const scorchHalf = traits.scorchWidth * 0.5;
+  const woodLimit = Math.max(0.08, woodEnd - scorchHalf);
+  const charStart = Math.min(0.92, woodEnd + scorchHalf);
+
+  // 1. Pintar el cuerpo (madera + transición tostada + carbón agrietado) por láminas de la foto real
+  for (let i = 0; i < N; i++) {
+    const p0 = spine[i];
+    const p1 = spine[i + 1];
+    const s = (p0.s + p1.s) * 0.5;
+    const mx = (p0.x + p1.x) * 0.5;
+    const my = (p0.y + p1.y) * 0.5;
+    const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    const halfH = (p0.halfH + p1.halfH) * 0.5;
+
+    let srcX;
+    if (s <= woodLimit) {
+      const u = s / Math.max(0.05, woodLimit);
+      // Mapear la veta de madera con leve desplazamiento aleatorio para que no se repita
+      srcX = 115 + traits.woodGrainShift + u * (364 - 115 - traits.woodGrainShift);
+    } else if (s <= charStart) {
+      const u = (s - woodLimit) / Math.max(0.02, charStart - woodLimit);
+      srcX = lerp(364, 462, u);
+    } else {
+      const u = (s - charStart) / Math.max(0.05, 1 - charStart);
+      srcX = lerp(462, 626, u);
+    }
+
+    const span = sampleSourceSpan(srcX);
+    const srcY = span.top;
+    const srcH = Math.max(8, span.bot - span.top);
+    const sliceW = segLen + 2.4;
+
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(p0.ang);
+
+    // Leve biselado en el extremo izquierdo de la madera
+    if (i === 0 && Math.abs(traits.endBevel) > 0.4) {
+      ctx.transform(1, 0, traits.endBevel * 0.04, 1, 0, 0);
+    }
+
+    ctx.drawImage(
+      coldImg,
+      srcX - 1.5,
+      srcY,
+      3.5,
+      srcH,
+      -sliceW * 0.5,
+      -halfH,
+      sliceW,
+      halfH * 2
+    );
+    ctx.restore();
+  }
+
+  // 2. Acoplar la cabeza porosa carbonizada real al extremo del cuello
+  const tipNode = spine[N];
+  ctx.save();
+  ctx.translate(tipNode.x, tipNode.y);
+  ctx.rotate(headAngle);
+  ctx.scale(headSX, headSY * flipSignY);
+  ctx.drawImage(cachedHeadCold, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+  ctx.restore();
+
+  // 3. Matices orgánicos de desgaste recortados a la silueta real (source-atop)
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+
+  // 3a. Variación sutil de tono en la madera (abedul pálido <-> pino cálido)
+  const woodEndPt = spine[clamp(Math.round(woodEnd * N), 1, N)];
+  const startPt = spine[0];
+  const woodGrad = ctx.createLinearGradient(startPt.x, startPt.y, woodEndPt.x, woodEndPt.y);
+  if (traits.woodTint >= 0) {
+    const a = traits.woodTint * 0.16;
+    woodGrad.addColorStop(0, `rgba(178, 112, 54, ${a.toFixed(3)})`);
+    woodGrad.addColorStop(0.85, `rgba(148, 86, 36, ${(a * 0.9).toFixed(3)})`);
+    woodGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else {
+    const a = -traits.woodTint * 0.13;
+    woodGrad.addColorStop(0, `rgba(218, 224, 232, ${a.toFixed(3)})`);
+    woodGrad.addColorStop(0.85, `rgba(195, 200, 210, ${(a * 0.8).toFixed(3)})`);
+    woodGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  }
+  ctx.fillStyle = woodGrad;
+  ctx.fillRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+
+  // 3b. Pátina sutil de ceniza gris-plata en la zona carbonizada superior (si toca)
+  if (traits.ashAmount > 0.04) {
+    const ashSteps = 18;
+    for (let k = 0; k < ashSteps; k++) {
+      const s = lerp(woodEnd + 0.08, 0.98, Math.random());
+      const node = spine[clamp(Math.round(s * N), 0, N)];
+      const nx = Math.sin(node.ang);
+      const ny = -Math.cos(node.ang);
+      const ax = node.x + nx * node.halfH * randRange(0.2, 0.95) + randRange(-5, 5);
+      const ay = node.y + ny * node.halfH * randRange(0.2, 0.95) + randRange(-3, 3);
+      const r = randRange(3.5, 11);
+      const g = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
+      const alpha = traits.ashAmount * randRange(0.14, 0.32);
+      g.addColorStop(0, `rgba(175, 178, 184, ${alpha.toFixed(3)})`);
+      g.addColorStop(1, 'rgba(175, 178, 184, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(ax, ay, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function paintLitMatch(litCtx, coldCanvas, traits, built) {
+  const { spine, headCenterX, headCenterY, headAngle, headSX, headSY, flipSignY } = built;
+  const N = spine.length - 1;
+  const tipNode = spine[N];
+
+  // Base 100 % idéntica al canvas frío para un apagado sin saltos
+  litCtx.clearRect(0, 0, GEN_CANVAS_W, GEN_CANVAS_H);
+  litCtx.drawImage(coldCanvas, 0, 0);
+
+  // 1. Poros incandescentes reales extraídos de matchstick-lit.jpg
+  litCtx.save();
+  litCtx.globalCompositeOperation = 'source-atop';
+
+  const glowLayer = document.createElement('canvas');
+  glowLayer.width = GEN_CANVAS_W;
+  glowLayer.height = GEN_CANVAS_H;
+  const gCtx = glowLayer.getContext('2d');
+
+  // Estampar poros reales de la foto (con leve giro/escala aleatoria para variar el patrón)
+  gCtx.save();
+  gCtx.translate(tipNode.x, tipNode.y);
+  gCtx.rotate(headAngle + randRange(-0.12, 0.12));
+  gCtx.scale(headSX * randRange(0.92, 1.06), headSY * flipSignY * randRange(0.92, 1.06));
+  gCtx.globalAlpha = clamp(0.75 * traits.emberIntensity, 0.55, 1.0);
+  gCtx.drawImage(cachedHeadGlow, -HEAD_PIVOT_IN_BOX.x, -HEAD_PIVOT_IN_BOX.y);
+  gCtx.restore();
+
+  // 2. Constelación única de micro-poros incandescentes sobre la cabeza
+  const headRadius = 22 * traits.thicknessScale * ((traits.headScaleX + traits.headScaleY) * 0.5);
+  for (let i = 0; i < traits.emberCount; i++) {
+    const a = randRange(0, Math.PI * 2);
+    const dist = Math.sqrt(Math.random()) * headRadius * 0.72;
+    const px = headCenterX + Math.cos(a) * dist * 1.12;
+    const py = headCenterY + Math.sin(a) * dist * 0.85;
+    const rad = randRange(2.4, 7.2) * traits.thicknessScale;
+    const strength = randRange(0.35, 0.85) * traits.emberIntensity;
+
+    const grad = gCtx.createRadialGradient(px, py, 0, px, py, rad);
+    grad.addColorStop(0, `rgba(255, 178, 92, ${(strength * 0.72).toFixed(3)})`);
+    grad.addColorStop(0.35, `rgba(242, 86, 26, ${(strength * 0.78).toFixed(3)})`);
+    grad.addColorStop(0.75, `rgba(176, 36, 8, ${(strength * 0.35).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(120, 18, 0, 0)');
+    gCtx.fillStyle = grad;
+    gCtx.beginPath();
+    gCtx.arc(px, py, rad, 0, Math.PI * 2);
+    gCtx.fill();
+  }
+
+  // 3. Ocasionalmente, una pequeña veta roja viva justo en el cuello carbonizado tras la cabeza
+  if (traits.neckEmberCrack) {
+    const neckNode = spine[clamp(Math.round(N * randRange(0.84, 0.94)), 0, N)];
+    const r = randRange(5, 11);
+    const grad = gCtx.createRadialGradient(neckNode.x, neckNode.y, 0, neckNode.x, neckNode.y, r);
+    grad.addColorStop(0, 'rgba(235, 84, 24, 0.58)');
+    grad.addColorStop(0.55, 'rgba(165, 38, 10, 0.24)');
+    grad.addColorStop(1, 'rgba(120, 16, 0, 0)');
+    gCtx.fillStyle = grad;
+    gCtx.beginPath();
+    gCtx.arc(neckNode.x, neckNode.y, r, 0, Math.PI * 2);
+    gCtx.fill();
+  }
+
+  // Componer el resplandor respetando estrictamente la silueta de la cerilla
+  litCtx.drawImage(glowLayer, 0, 0);
+  litCtx.globalCompositeOperation = 'lighter';
+  litCtx.globalAlpha = 0.28;
+  litCtx.drawImage(glowLayer, 0, 0);
+  litCtx.restore();
+}
+
+/**
+ * Genera una cerilla única (fotorrealista) en los dos canvas dados y devuelve
+ * su geometría física exacta para la simulación de caída y el emisor de humo.
+ */
+export function generateProceduralMatch({ coldImg, litImg, coldCanvas, litCanvas }) {
+  ensureHeadSprites(coldImg, litImg);
+
+  coldCanvas.width = GEN_CANVAS_W;
+  coldCanvas.height = GEN_CANVAS_H;
+  litCanvas.width = GEN_CANVAS_W;
+  litCanvas.height = GEN_CANVAS_H;
+
+  const traits = pickMatchTraits();
+  const built = buildSpineAndGeometry(traits);
+
+  const coldCtx = coldCanvas.getContext('2d');
+  const litCtx = litCanvas.getContext('2d');
+
+  paintColdMatch(coldCtx, coldImg, traits, built);
+  paintLitMatch(litCtx, coldCanvas, traits, built);
+
+  return {
+    traits,
+    geometry: built.geometry,
+  };
+}

@@ -32,21 +32,21 @@
         <span class="match-floor__shadow" id="match-shadow"></span>
       </div>
 
-      <!-- Fotografía macro de cerilla gastada y retorcida (recortada a su silueta exacta) -->
+      <!-- Cerilla procedural fotorrealista generada a partir de texturas macro reales -->
       <div class="match-scene" id="match-scene" aria-hidden="true">
         <div class="match-scene__body">
-          <img
+          <canvas
+            id="match-cold-canvas"
             class="match-scene__img match-scene__cold"
-            src="./matchstick-cold.jpg"
-            alt=""
-            draggable="false"
-          />
-          <img
+            width="560"
+            height="260"
+          ></canvas>
+          <canvas
+            id="match-lit-canvas"
             class="match-scene__img match-scene__lit"
-            src="./matchstick-lit.jpg"
-            alt=""
-            draggable="false"
-          />
+            width="560"
+            height="260"
+          ></canvas>
         </div>
         <!-- Punto exacto de emisión de humo sobre la cabeza porosa carbonizada -->
         <span class="match-scene__tip" id="match-tip"></span>
