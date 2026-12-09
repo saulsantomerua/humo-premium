@@ -467,7 +467,8 @@ function buildSpineAndGeometry(traits) {
   const tipX = headCenterX;
   const tipY = lerp(headMinY, headCenterY, 0.34);
 
-  // Construir casco de colisión compacto (8-10 puntos reales de esta cerilla) relativos al CoM
+  // Construir casco de colisión compacto (contorno superior e inferior real de esta cerilla)
+  // relativo al CoM para colisiones precisas a cualquier ángulo (incluyendo volteada)
   const hullRaw = [];
   const sampleIdxs = [0, Math.round(N * woodEnd), Math.round(N * 0.65), Math.round(N * 0.85), N];
   for (const idx of sampleIdxs) {
@@ -475,9 +476,7 @@ function buildSpineAndGeometry(traits) {
     const nx = -Math.sin(p.ang);
     const ny = Math.cos(p.ang);
     hullRaw.push({ x: p.x + nx * p.halfH, y: p.y + ny * p.halfH });
-    if (idx === 0 || idx === N) {
-      hullRaw.push({ x: p.x - nx * p.halfH, y: p.y - ny * p.halfH });
-    }
+    hullRaw.push({ x: p.x - nx * p.halfH, y: p.y - ny * p.halfH });
   }
   // Añadir los extremos superior, derecho e inferior de la cabeza
   let hTop = headPoly[0];

@@ -53,7 +53,8 @@ body {
   transition: none;
 }
 
-.stage.is-dropping .match-floor {
+.stage.is-dropping .match-floor,
+.stage.is-moving .match-floor {
   opacity: 1;
   transition: none;
 }
@@ -98,7 +99,8 @@ body {
   transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.stage.is-dropping .match-floor__ember {
+.stage.is-dropping .match-floor__ember,
+.stage.is-moving .match-floor__ember {
   transition: none;
 }
 
@@ -153,7 +155,8 @@ body {
   opacity: 0;
 }
 
-.stage.is-dropping .match-scene {
+.stage.is-dropping .match-scene,
+.stage.is-moving .match-scene {
   will-change: transform;
 }
 
@@ -188,7 +191,8 @@ body {
   transition: none;
 }
 
-.stage.is-dropping .match-scene__lit {
+.stage.is-dropping .match-scene__lit,
+.stage.is-moving .match-scene__lit {
   animation: none;
   transition: none;
 }
@@ -249,12 +253,24 @@ body {
 /* Botón interactivo posicionado dinámicamente sobre la cerilla */
 .match-hit {
   position: fixed;
+  left: 0;
+  top: 0;
   border: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
   z-index: 10;
   outline: none;
   border-radius: 16px;
+}
+
+.match-hit:active,
+.stage.is-grabbing,
+.stage.is-grabbing #smoke-canvas,
+.stage.is-grabbing .match-hit {
+  cursor: grabbing;
 }
 
 .match-hit:focus-visible {

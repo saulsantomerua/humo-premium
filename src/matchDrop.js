@@ -584,6 +584,9 @@ export class MatchDropSimulation {
     const x = a.x + (b.x - a.x) * frac;
     const y = a.y + (b.y - a.y) * frac;
     const angle = a.theta + (b.theta - a.theta) * frac;
+    const vx = i1 > i0 ? (b.x - a.x) / SIM_DT : 0;
+    const vy = i1 > i0 ? (b.y - a.y) / SIM_DT : 0;
+    const omega = i1 > i0 ? (b.theta - a.theta) / SIM_DT : 0;
 
     const bounds = computeBounds(x, y, angle, hull);
     const height = Math.max(0, floorY - bounds.maxY);
@@ -606,16 +609,540 @@ export class MatchDropSimulation {
     }
 
     return {
+      x,
+      y,
       dx: x - restComX,
       dy: y - restComY,
       angle,
+      vx,
+      vy,
+      omega,
       height,
       midX,
       spanWidth,
       tipX,
+      tipY,
       tipHeight,
+      bounds,
       impactFlash,
+      speed: Math.hypot(vx, vy),
       settled,
+    };
+  }
+}
+
+/**
+ * Cuerpo rígido 2D interactivo en tiempo real para agarrar, mover,
+ * lanzar y rebotar la cerilla con física consistente respecto a su caída inicial.
+ */
+export class MatchPhysicsBody {
+  constructor({ vw, vh, restRect, geometry, flipped = false, restAngle = 0 }) {
+    this.x = 0;
+    this.y = 0;
+    this.vx = 0;
+    this.vy = 0;
+    this.angle = restAngle;
+    this.omega = 0;
+
+    this.isGrabbed = false;
+    this.settled = true;
+    this.calmTime = 0;
+    this.elapsed = 0;
+    this.lastImpactTime = -1;
+    this.impactFlash = 0;
+
+    this.grabLocalX = 0;
+    this.grabLocalY = 0;
+    this.targetX = 0;
+    this.targetY = 0;
+    this.prevTargetX = 0;
+    this.prevTargetY = 0;
+    this.pointerVx = 0;
+    this.pointerVy = 0;
+    this.pointerIdleTime = 0;
+    this.holdBaseAngle = restAngle;
+
+    this.restitution = 0.46;
+    this.friction = 0.40;
+
+    this.configure({ vw, vh, restRect, geometry, flipped });
+    this.x = this.restComX;
+    this.y = this.restComY;
+    this.angle = restAngle;
+  }
+
+  configure({ vw, vh, restRect, geometry, flipped }) {
+    this.vw = vw;
+    this.vh = vh;
+    this.restRect = restRect;
+    this.geometry = geometry;
+    this.flipped = flipped;
+
+    const { comU, comV, floorV, stickLeftU, stickRightU, stickTopV, stickBotV } =
+      getMatchMetrics(geometry, flipped);
+    const signX = flipped ? -1 : 1;
+    this.pxScale = restRect.width / geometry.width;
+
+    this.restComX = restRect.left + restRect.width * comU;
+    this.restComY = restRect.top + restRect.height * comV;
+    this.floorY = restRect.top + restRect.height * floorV;
+
+    this.hull = geometry.hullPoints.map((p) => ({
+      x: p.x * signX * this.pxScale,
+      y: p.y * this.pxScale,
+    }));
+    this.tipRel = {
+      x: (geometry.tipX - geometry.comX) * signX * this.pxScale,
+      y: (geometry.tipY - geometry.comY) * this.pxScale,
+    };
+
+    this.localMinX = (stickLeftU - comU) * restRect.width;
+    this.localMaxX = (stickRightU - comU) * restRect.width;
+    this.localMinY = (stickTopV - comV) * restRect.height;
+    this.localMaxY = (stickBotV - comV) * restRect.height;
+
+    this.stickLength = Math.max(
+      40,
+      (geometry.stickRightX - geometry.stickLeftX) * this.pxScale
+    );
+    this.inertia = 0.072 * this.stickLength * this.stickLength;
+    this.gravity = clamp(vh * 2.55, 1650, 2900);
+  }
+
+  syncFromPose({ x, y, angle, vx = 0, vy = 0, omega = 0, settled = false }) {
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.vx = vx;
+    this.vy = vy;
+    this.omega = omega;
+    this.settled = settled;
+    this.calmTime = 0;
+  }
+
+  updateViewport({ vw, vh, restRect }) {
+    const prevVw = this.vw || vw;
+    const prevFloorY = this.floorY;
+    const relXFrac = prevVw > 0 ? this.x / prevVw : 0.5;
+    const heightAboveFloor = Math.max(0, prevFloorY - this.y);
+
+    this.configure({
+      vw,
+      vh,
+      restRect,
+      geometry: this.geometry,
+      flipped: this.flipped,
+    });
+
+    this.x = clamp(relXFrac * vw, 24, vw - 24);
+    this.y = clamp(this.floorY - heightAboveFloor, 24, this.floorY);
+
+    // Asegurar que ningún punto del casco quede enterrado bajo el nuevo suelo
+    const bounds = computeBounds(this.x, this.y, this.angle, this.hull);
+    if (bounds.maxY > this.floorY) {
+      this.y -= bounds.maxY - this.floorY;
+    }
+  }
+
+  beginGrab(pointerX, pointerY) {
+    const c = Math.cos(-this.angle);
+    const s = Math.sin(-this.angle);
+    const relX = pointerX - this.x;
+    const relY = pointerY - this.y;
+    const lx = relX * c - relY * s;
+    const ly = relX * s + relY * c;
+
+    this.grabLocalX = clamp(lx, this.localMinX, this.localMaxX);
+    this.grabLocalY = clamp(ly, this.localMinY, this.localMaxY);
+
+    const tx = clamp(pointerX, 10, this.vw - 10);
+    const ty = clamp(pointerY, 10, this.vh - 6);
+    this.targetX = tx;
+    this.targetY = ty;
+    this.prevTargetX = tx;
+    this.prevTargetY = ty;
+    this.pointerVx = 0;
+    this.pointerVy = 0;
+    this.pointerIdleTime = 0;
+
+    // Mantener la orientación actual con sujeción orgánica de dedos
+    this.holdBaseAngle = this.angle;
+    this.isGrabbed = true;
+    this.settled = false;
+    this.calmTime = 0;
+  }
+
+  updateGrabTarget(pointerX, pointerY, dt) {
+    const tx = clamp(pointerX, 10, this.vw - 10);
+    const ty = clamp(pointerY, 10, this.vh - 6);
+
+    if (dt > 0.0005) {
+      const instVx = (tx - this.prevTargetX) / dt;
+      const instVy = (ty - this.prevTargetY) / dt;
+      const alpha = 1 - Math.exp(-dt / 0.032);
+      this.pointerVx += (instVx - this.pointerVx) * alpha;
+      this.pointerVy += (instVy - this.pointerVy) * alpha;
+    }
+
+    this.prevTargetX = tx;
+    this.prevTargetY = ty;
+    this.targetX = tx;
+    this.targetY = ty;
+    this.pointerIdleTime = 0;
+  }
+
+  endGrab() {
+    if (!this.isGrabbed) return;
+    this.isGrabbed = false;
+    this.settled = false;
+    this.calmTime = 0;
+
+    // Si el usuario mantuvo la cerilla quieta antes de soltar, dejarla caer limpia sin impulso residual
+    const idleFade = Math.exp(-this.pointerIdleTime * 18);
+    const pVx = this.pointerVx * idleFade;
+    const pVy = this.pointerVy * idleFade;
+
+    const maxSpeed = 2200;
+    let releaseVx = this.vx * 0.32 + pVx * 0.68;
+    let releaseVy = this.vy * 0.32 + pVy * 0.68;
+    const spd = Math.hypot(releaseVx, releaseVy);
+    if (spd > maxSpeed) {
+      const scale = maxSpeed / spd;
+      releaseVx *= scale;
+      releaseVy *= scale;
+    }
+
+    this.vx = releaseVx;
+    this.vy = releaseVy;
+    this.omega = clamp(this.omega, -15, 15);
+  }
+
+  step(dt) {
+    if (dt <= 0) return;
+
+    this.elapsed += dt;
+    this.impactFlash *= Math.exp(-10.5 * dt);
+    if (this.impactFlash < 0.002) this.impactFlash = 0;
+
+    if (this.isGrabbed) {
+      this.pointerIdleTime += dt;
+      if (this.pointerIdleTime > 0.025) {
+        const decay = Math.exp(-dt / 0.04);
+        this.pointerVx *= decay;
+        this.pointerVy *= decay;
+      }
+    }
+
+    if (!this.isGrabbed && this.settled) {
+      return;
+    }
+
+    const subSteps = clamp(Math.ceil(dt / SIM_DT), 1, 10);
+    const subDt = dt / subSteps;
+
+    for (let step = 0; step < subSteps; step++) {
+      if (this.isGrabbed) {
+        this.stepGrabbed(subDt);
+      } else {
+        this.stepFreefall(subDt);
+        if (this.settled) break;
+      }
+    }
+  }
+
+  stepGrabbed(subDt) {
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
+    const rx = this.grabLocalX * c - this.grabLocalY * s;
+    const ry = this.grabLocalX * s + this.grabLocalY * c;
+
+    const gx = this.x + rx;
+    const gy = this.y + ry;
+    const vgx = this.vx - this.omega * ry;
+    const vgy = this.vy + this.omega * rx;
+
+    // Resorte rígido-amortiguado que une el punto pellizcado al puntero/dedo
+    const kPos = 2200;
+    const cPos = 88;
+    const fx = (this.targetX - gx) * kPos - vgx * cPos;
+    const fy = (this.targetY - gy) * kPos - vgy * cPos;
+
+    // Ligera gravedad para que el extremo libre ceda con peso real al agarrarla por un lado
+    this.vx += fx * subDt;
+    this.vy += (fy + this.gravity * 0.22) * subDt;
+
+    // Torque por inercia del pellizco + rigidez elástica de la sujeción con los dedos
+    const tauPinch = (rx * fy - ry * fx) / this.inertia;
+    const angleErr = wrapAngle(this.holdBaseAngle - this.angle);
+    const tauGrip = angleErr * 34 - this.omega * 9.5;
+    this.omega += (tauPinch * 0.36 + tauGrip) * subDt;
+
+    this.vx *= 1 - 0.8 * subDt;
+    this.vy *= 1 - 0.8 * subDt;
+    this.omega = clamp(this.omega, -18, 18);
+
+    this.x += this.vx * subDt;
+    this.y += this.vy * subDt;
+    this.angle += this.omega * subDt;
+
+    // Contacto suave con el suelo: si se empuja contra la pizarra, apoya y desliza
+    const c2 = Math.cos(this.angle);
+    const s2 = Math.sin(this.angle);
+    let maxPen = 0;
+    let deepestRx = 0;
+    for (let i = 0; i < this.hull.length; i++) {
+      const p = this.hull[i];
+      const crx = p.x * c2 - p.y * s2;
+      const cry = p.x * s2 + p.y * c2;
+      const py = this.y + cry;
+      if (py > this.floorY) {
+        const pen = py - this.floorY;
+        if (pen > maxPen) {
+          maxPen = pen;
+          deepestRx = crx;
+        }
+      }
+    }
+
+    if (maxPen > 0) {
+      this.y -= maxPen;
+      if (this.vy > 0) this.vy *= 0.2;
+      this.omega -= ((deepestRx * maxPen * 160) / this.inertia) * subDt;
+      this.holdBaseAngle += (this.angle - this.holdBaseAngle) * Math.min(1, subDt * 6);
+    }
+
+    // Mantener el centro de masa dentro de la ventana
+    const pad = 16;
+    if (this.x < pad) {
+      this.x = pad;
+      if (this.vx < 0) this.vx = 0;
+    } else if (this.x > this.vw - pad) {
+      this.x = this.vw - pad;
+      if (this.vx > 0) this.vx = 0;
+    }
+    if (this.y < pad) {
+      this.y = pad;
+      if (this.vy < 0) this.vy = 0;
+    }
+  }
+
+  stepFreefall(subDt) {
+    this.vy += this.gravity * subDt;
+    this.vx *= 1 - 0.16 * subDt;
+    this.vy *= 1 - 0.10 * subDt;
+    this.omega *= 1 - 0.24 * subDt;
+
+    this.x += this.vx * subDt;
+    this.y += this.vy * subDt;
+    this.angle += this.omega * subDt;
+
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
+
+    // 1. Colisión con paredes laterales y techo para no perder nunca la cerilla fuera de pantalla
+    const wallPad = 8;
+    const topPad = 6;
+    const wallRestitution = 0.42;
+
+    let minXPen = 0;
+    let maxXPen = 0;
+    let topPen = 0;
+    let leftContactRy = 0;
+    let rightContactRy = 0;
+    let topContactRx = 0;
+
+    let maxFloorPen = 0;
+    const floorContacts = [];
+
+    for (let i = 0; i < this.hull.length; i++) {
+      const p = this.hull[i];
+      const rx = p.x * c - p.y * s;
+      const ry = p.x * s + p.y * c;
+      const px = this.x + rx;
+      const py = this.y + ry;
+
+      if (px < wallPad) {
+        const pen = wallPad - px;
+        if (pen > minXPen) {
+          minXPen = pen;
+          leftContactRy = ry;
+        }
+      } else if (px > this.vw - wallPad) {
+        const pen = px - (this.vw - wallPad);
+        if (pen > maxXPen) {
+          maxXPen = pen;
+          rightContactRy = ry;
+        }
+      }
+
+      if (py < topPad) {
+        const pen = topPad - py;
+        if (pen > topPen) {
+          topPen = pen;
+          topContactRx = rx;
+        }
+      }
+
+      if (py > this.floorY) {
+        const pen = py - this.floorY;
+        if (pen > maxFloorPen) maxFloorPen = pen;
+        floorContacts.push({ rx, ry, pen });
+      }
+    }
+
+    if (minXPen > 0) {
+      this.x += minXPen;
+      const vpx = this.vx - this.omega * leftContactRy;
+      if (vpx < 0) {
+        const invMass = 1 + (leftContactRy * leftContactRy) / this.inertia;
+        const j = (-(1 + wallRestitution) * vpx) / invMass;
+        this.vx += j;
+        this.omega -= (leftContactRy * j) / this.inertia;
+      }
+    } else if (maxXPen > 0) {
+      this.x -= maxXPen;
+      const vpx = this.vx - this.omega * rightContactRy;
+      if (vpx > 0) {
+        const invMass = 1 + (rightContactRy * rightContactRy) / this.inertia;
+        const j = ((1 + wallRestitution) * vpx) / invMass;
+        this.vx -= j;
+        this.omega += (rightContactRy * j) / this.inertia;
+      }
+    }
+
+    if (topPen > 0) {
+      this.y += topPen;
+      const vpy = this.vy + this.omega * topContactRx;
+      if (vpy < 0) {
+        const invMass = 1 + (topContactRx * topContactRx) / this.inertia;
+        const j = (-(1 + wallRestitution) * vpy) / invMass;
+        this.vy += j;
+        this.omega += (topContactRx * j) / this.inertia;
+      }
+    }
+
+    // 2. Colisión multipunto contra el plano del suelo con impulsos, torque y fricción
+    if (floorContacts.length > 0) {
+      this.y -= maxFloorPen;
+      floorContacts.sort((a, b) => b.pen - a.pen);
+
+      let strongestImpactV = 0;
+
+      for (let pass = 0; pass < 2; pass++) {
+        for (let k = 0; k < floorContacts.length; k++) {
+          const { rx, ry } = floorContacts[k];
+          const vpx = this.vx - this.omega * ry;
+          const vpy = this.vy + this.omega * rx;
+
+          if (vpy <= 0) continue;
+
+          if (pass === 0 && vpy > strongestImpactV) {
+            strongestImpactV = vpy;
+          }
+
+          let e = 0;
+          if (vpy > 60) {
+            const ramp = clamp((vpy - 60) / 110, 0, 1);
+            e = this.restitution * ramp;
+          }
+
+          const invMassN = 1 + (rx * rx) / this.inertia;
+          const jn = ((1 + e) * vpy) / invMassN;
+
+          this.vy -= jn;
+          this.omega -= (rx * jn) / this.inertia;
+
+          const vpxAfter = this.vx - this.omega * ry;
+          const invMassT = 1 + (ry * ry) / this.inertia;
+          const jt = clamp(
+            -vpxAfter / invMassT,
+            -this.friction * jn,
+            this.friction * jn
+          );
+
+          this.vx += jt;
+          this.omega -= (ry * jt) / this.inertia;
+        }
+      }
+
+      if (floorContacts.length >= 2) {
+        this.omega *= 0.90;
+        this.vx *= 0.95;
+      }
+
+      if (strongestImpactV > 80 && this.elapsed - this.lastImpactTime > 0.045) {
+        this.lastImpactTime = this.elapsed;
+        const intensity = clamp(strongestImpactV / 950, 0.14, 1.0);
+        if (intensity > this.impactFlash) {
+          this.impactFlash = intensity;
+        }
+      }
+    }
+
+    // 3. Detección de reposo estable sobre el suelo
+    const bounds = computeBounds(this.x, this.y, this.angle, this.hull);
+    const height = Math.max(0, this.floorY - bounds.maxY);
+    const lowSpeed =
+      Math.abs(this.vx) < 7 && Math.abs(this.vy) < 10 && Math.abs(this.omega) < 0.22;
+
+    if (height < 2.2 && lowSpeed) {
+      this.calmTime += subDt;
+      if (this.calmTime >= 0.085) {
+        this.vx = 0;
+        this.vy = 0;
+        this.omega = 0;
+        this.settled = true;
+      }
+    } else {
+      this.calmTime = 0;
+    }
+  }
+
+  getHitBox() {
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
+    const midLocalX = (this.localMinX + this.localMaxX) * 0.5;
+    const midLocalY = (this.localMinY + this.localMaxY) * 0.5;
+    return {
+      cx: this.x + midLocalX * c - midLocalY * s,
+      cy: this.y + midLocalX * s + midLocalY * c,
+      width: this.localMaxX - this.localMinX,
+      height: this.localMaxY - this.localMinY,
+      angle: this.angle,
+    };
+  }
+
+  getSample() {
+    const bounds = computeBounds(this.x, this.y, this.angle, this.hull);
+    const height = Math.max(0, this.floorY - bounds.maxY);
+    const spanWidth = Math.max(16, bounds.maxX - bounds.minX);
+    const midX = (bounds.minX + bounds.maxX) * 0.5;
+
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
+    const tipX = this.x + this.tipRel.x * c - this.tipRel.y * s;
+    const tipY = this.y + this.tipRel.x * s + this.tipRel.y * c;
+    const tipHeight = Math.max(0, this.floorY - tipY);
+
+    return {
+      x: this.x,
+      y: this.y,
+      dx: this.x - this.restComX,
+      dy: this.y - this.restComY,
+      angle: this.angle,
+      vx: this.vx,
+      vy: this.vy,
+      omega: this.omega,
+      height,
+      midX,
+      spanWidth,
+      tipX,
+      tipY,
+      tipHeight,
+      bounds,
+      impactFlash: this.impactFlash,
+      speed: Math.hypot(this.vx, this.vy),
+      settled: this.settled,
     };
   }
 }
